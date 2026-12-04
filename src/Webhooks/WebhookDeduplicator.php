@@ -32,26 +32,35 @@ final class WebhookDeduplicator
     ) {}
 
     /**
-     * True the first time the id is seen within the TTL.
+     * True the first time the id is seen within the TTL, for the tenant when
+     * one is given. Each tenant has its own ids, so one tenant can never make
+     * another tenant's delivery look like a duplicate.
      */
-    public function claim(string $webhookId): bool
+    public function claim(string $webhookId, ?string $tenant = null): bool
     {
-        return $this->store->add(self::key($webhookId), true, $this->ttlSeconds);
+        return $this->store->add(self::key($webhookId, $tenant), true, $this->ttlSeconds);
     }
 
     /**
      * Forgets the id, so the next delivery of it is dispatched again.
      */
-    public function release(string $webhookId): void
+    public function release(string $webhookId, ?string $tenant = null): void
     {
-        $this->store->forget(self::key($webhookId));
+        $this->store->forget(self::key($webhookId, $tenant));
     }
 
     /**
      * Hashed, so every driver accepts the key whatever the id contains.
+     *
+     * - Without a tenant, the key is the one 0.1.0 used, so ids remembered
+     *   before an upgrade still count.
+     * - With one, the tenant's length is hashed too, so no tenant and id can be
+     *   chosen to collide with another pair.
      */
-    private static function key(string $webhookId): string
+    private static function key(string $webhookId, ?string $tenant): string
     {
-        return self::PREFIX . hash('sha256', $webhookId);
+        return $tenant === null
+            ? self::PREFIX . hash('sha256', $webhookId)
+            : self::PREFIX . 'tenant:' . hash('sha256', \strlen($tenant) . ':' . $tenant . $webhookId);
     }
 }
