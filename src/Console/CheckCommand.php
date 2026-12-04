@@ -12,6 +12,8 @@ use Dev1\Pey\Exception\UnexpectedResponseException;
 use Dev1\Pey\Idempotency\IdempotencyStore;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\PeyClientInterface;
 use Dev1\Pey\Webhooks\WebhookVerifier;
@@ -46,18 +48,30 @@ final class CheckCommand extends Command
 
     public function handle(Container $container, Repository $config): int
     {
-        foreach (CoreFactory::about($config) as $label => $value) {
+        $tenants = $container->bound(TenantCredentialsResolver::class);
+        $about = CoreFactory::about($config, $tenants);
+        foreach ($about as $label => $value) {
             $this->components->twoColumnDetail($label, $value);
         }
         $this->newLine();
 
-        $configured = $this->check('Client configuration', static function () use ($container): string {
+        if ($tenants) {
+            $this->check('Tenant resolver', static fn(): string => 'OK, ' . $container->make(PeyTenants::class)->resolver()::class);
+        }
+
+        // An application whose tenants bring their own keys may hold no key of its own.
+        $tenantsOnly = $tenants && $about['API key'] === 'missing';
+        if ($tenantsOnly) {
+            $this->components->twoColumnDetail('Client configuration', 'not configured (no PEY_API_KEY; tenants use their own keys)');
+        }
+
+        $configured = !$tenantsOnly && $this->check('Client configuration', static function () use ($container): string {
             $container->make(Config::class);
 
             return 'OK';
         });
 
-        $this->checkWebhooks($container, $config);
+        $this->checkWebhooks($container, $config, $tenants);
 
         $this->check('Idempotency store', static function () use ($container, $config): string {
             $store = $container->make(IdempotencyStore::class);
@@ -70,6 +84,8 @@ final class CheckCommand extends Command
 
         if ($configured) {
             $this->checkApi($container);
+        } elseif ($tenantsOnly) {
+            $this->components->twoColumnDetail('Pey API', '<fg=yellow;options=bold>SKIPPED</> no PEY_API_KEY');
         } else {
             $this->components->twoColumnDetail('Pey API', '<fg=yellow;options=bold>SKIPPED</> fix the client configuration first');
         }
@@ -86,7 +102,7 @@ final class CheckCommand extends Command
         return self::SUCCESS;
     }
 
-    private function checkWebhooks(Container $container, Repository $config): void
+    private function checkWebhooks(Container $container, Repository $config, bool $tenants): void
     {
         try {
             $configured = CoreFactory::currentWebhookSecret($config) !== null;
@@ -95,17 +111,22 @@ final class CheckCommand extends Command
             $configured = true;
         }
 
-        if (!$configured) {
+        if (!$configured && !$tenants) {
             $this->components->twoColumnDetail('Webhooks', 'not configured (no PEY_WEBHOOK_SECRET)');
 
             return;
         }
 
-        $this->check('Webhook verifier', static function () use ($container): string {
-            $container->make(WebhookVerifier::class);
+        if ($configured) {
+            $this->check('Webhook verifier', static function () use ($container): string {
+                $container->make(WebhookVerifier::class);
 
-            return 'OK';
-        });
+                return 'OK';
+            });
+        } else {
+            // Tenant webhooks are verified with each tenant's own secrets.
+            $this->components->twoColumnDetail('Webhooks', 'tenants only (no PEY_WEBHOOK_SECRET)');
+        }
 
         $this->check('Webhook dedup store', static function () use ($container): string {
             $container->make(WebhookDeduplicator::class);
@@ -113,7 +134,7 @@ final class CheckCommand extends Command
             return 'OK';
         });
 
-        $warning = CoreFactory::dedupStoreWarning($config, $this->laravel->environment('production') === true, $this->laravel->runningUnitTests());
+        $warning = CoreFactory::dedupStoreWarning($config, $this->laravel->environment('production') === true, $this->laravel->runningUnitTests(), $tenants);
         if ($warning !== null) {
             $this->components->warn($warning);
         }

@@ -21,6 +21,8 @@
 - `register()` only declares bindings, as closures that run at resolve time. Never resolve the client, verifier or store in `register()` or `boot()`. See `security.md`, section 2.
 - Package classes are singletons keyed by the core's types: `Config`, `PeyClientInterface` (with `PeyClient` as an alias), `WebhookVerifier`, `IdempotencyStore` (resolving `CacheIdempotencyStore`).
   - `IdempotentRequests` is the exception: it is bound non-shared. It keeps no state of its own (the store does), so each instance can wrap the client bound at that moment, and `Pey::fake()` applies.
+  - `PeyTenants` is bound non-shared too, and builds every tenant client, verifier and `IdempotentRequests` per call. Never cache tenant objects in the container.
+  - The application binds `TenantCredentialsResolver`. Check for it with `bound()`, which resolves nothing, at boot and in `about`.
 - Global PSR bindings the app may already own, such as `Psr\Clock\ClockInterface`, use `singletonIf()`, so the application's binding wins.
 - Never bind or replace the application's global `Psr\Log\LoggerInterface`. Pass the configured channel (`pey.log_channel`) to the core objects explicitly.
 - Read settings with `config('pey.…')` inside factories. Call `env()` only in `config/pey.php`.
@@ -29,7 +31,7 @@
 ## Naming and layout
 
 - `src/PeyServiceProvider.php` holds wiring only. Factories that build core objects from config live next to it (for example `src/Support/`).
-- `src/Facades/Pey.php`, `src/Http/Middleware/`, `src/Http/Controllers/`, `src/Events/`, `src/Webhooks/`, `src/Idempotency/`, `src/Console/`, `src/Testing/`.
+- `src/Facades/Pey.php`, `src/Http/Middleware/`, `src/Http/Controllers/`, `src/Events/` (shared traits in `src/Events/Concerns/`), `src/Webhooks/`, `src/Idempotency/`, `src/Tenancy/`, `src/Console/`, `src/Testing/`.
 - Config keys are snake_case and mirror the brief: `api_key`, `base_url`, `connect_timeout`, `timeout`, `retry.max_retries`, `allowed_clabes`, `webhooks.*`, `idempotency.store`, `log_channel`.
 
 ## Types and static analysis

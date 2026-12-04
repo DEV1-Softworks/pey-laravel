@@ -2,7 +2,7 @@
 
 What this bridge uses from `dev1/pey-php-sdk`, and the version it was checked against. Update this file whenever the bridge starts using another core API, or the core constraint changes.
 
-**Checked against:** `dev1/pey-php-sdk` **v0.1.1** (commit `da3039e`, Packagist), on 2026-11-20.
+**Checked against:** `dev1/pey-php-sdk` **v0.1.1** (commit `da3039e`, Packagist), on 2026-11-20. Multi-tenant support was checked against v0.1.3 on 2026-12-03. It uses no API that v0.1.1 lacks: `Config(string|Secret)`, `WebhookVerifier(string|Secret|array)`, `FakePeyClient(allowedClabes, clock)` and `IdempotentRequests` have the same signatures there.
 
 **Minimum:** `^0.1.1`. In 0.1.0, a POST whose HTTP client threw a PSR-18 `RequestExceptionInterface` was reported as never sent, so `IdempotentRequests` could release the key and a retry could duplicate the charge. Guzzle 7 and 8 both throw that interface for failures after sending. Never lower the constraint.
 
@@ -16,20 +16,20 @@ What this bridge uses from `dev1/pey-php-sdk`, and the version it was checked ag
 
 | Core API | Used for | Notes |
 |---|---|---|
-| `Config` | built from `config('pey')` | Throws `ConfigurationException` on any invalid value. `Config::DEFAULT_BASE_URL`, `DEFAULT_CONNECT_TIMEOUT` and `DEFAULT_TIMEOUT` are the defaults. |
+| `Config` | built from `config('pey')` | Throws `ConfigurationException` on any invalid value. `Config::DEFAULT_BASE_URL`, `DEFAULT_CONNECT_TIMEOUT` and `DEFAULT_TIMEOUT` are the defaults. Also built per tenant (`CoreFactory::tenantConfig()`): the tenant's `Secret` as the key, every other value from `config('pey')`. |
 | `Http\RetryPolicy` | `pey.retry.max_retries` | GET only, by design. The bridge exposes no other retry setting. |
-| `PeyClient::create(Config, null, LoggerInterface)` | the `PeyClientInterface` singleton | **No HTTP client is passed.** The core builds Guzzle with exact timeouts, no redirects and TLS on. |
+| `PeyClient::create(Config, null, LoggerInterface)` | the `PeyClientInterface` singleton, and each tenant's client (`PeyTenants::client()`, built per call, never kept) | **No HTTP client is passed.** The core builds Guzzle with exact timeouts, no redirects and TLS on. A tenant's logger adds a `tenant` context key. |
 | `PeyClientInterface` | facade root, type hints | |
 | `Security\Secret` | wraps every key and secret read from config | WeakMap-backed. Refuses `serialize()` and `clone`. |
-| `Webhooks\WebhookVerifier` | the `VerifyPeyWebhook` middleware | `(secret or list, tolerance, ClockInterface)`, then `verify(rawBody, headers)` |
+| `Webhooks\WebhookVerifier` | the `VerifyPeyWebhook` and `VerifyPeyTenantWebhook` middleware | `(secret or list, tolerance, ClockInterface)`, then `verify(rawBody, headers)`. Per tenant: built per request from the tenant's `list<Secret>` and the global tolerance (`CoreFactory::tenantWebhookVerifier()`). |
 | `Webhooks\VerifiedWebhook` | `PeyWebhookReceived`, deduplication by `$id` | |
 | `Webhooks\Event\*` | wrapped by the typed Laravel events | `CodiQrPaymentReceived`, `CodiPushNotificationPaymentReceived`, `PaymentLinkStatusUpdated`, `BankAccountUpdated`, `UnknownEvent` |
 | `Exception\WebhookVerificationException::failure()` | the reason logged at `warning` | A `VerificationFailure` enum value. It never contains header values. |
 | `Exception\UnexpectedResponseException` | a verified body the core cannot read | Thrown by `verify()` after the signature check. Its message names a field, never a value. |
 | `Webhooks\Event\WebhookEvent` | `WebhookEvents::for()` | Open interface: a type from a newer core gets only `PeyWebhookReceived`. |
-| `Idempotency\IdempotencyStore` | implemented by `CacheIdempotencyStore`, bound as a singleton | `acquire` (atomic) / `remember` / `release` / `recall`. An application's own binding wins. |
+| `Idempotency\IdempotencyStore` | implemented by `CacheIdempotencyStore`, bound as a singleton; wrapped per tenant by `TenantIdempotencyStore` | `acquire` (atomic) / `remember` / `release` / `recall`. An application's own binding wins. Keys are at most 120 ASCII characters; the core's own are at most 100. `TenantIdempotencyStore` passes `pey:tenant:` + SHA-256 of `strlen(tenant):tenant` + key (75 characters) to the bound store. |
 | `Idempotency\IdempotentRequests` | bound non-shared | Built with the bound client and store, the container clock (staleness follows `travelTo()`) and the Pey log channel. Retention is the core's 7 days. `staleAfterSeconds` is `max(300, ceil(pey.timeout) + 60)`: the core requires it to exceed the HTTP timeout, which `Config` allows up to 300 s. The bridge exposes no setting for either. |
-| `Testing\FakePeyClient`, `RecordedCall` | `Pey::fake()`, `Pey::recordedCalls()`, `Pey::callsTo()`, and the `pey:webhook:sign` samples (`Console\WebhookSamples`, from its simulations) | Built as `new FakePeyClient(allowedClabes, ClockInterface)` from `pey.allowed_clabes` (or the given list) and the container clock. Calls are read through `recordedCalls()` and `callsTo()`. |
+| `Testing\FakePeyClient`, `RecordedCall` | `Pey::fake()`, `Pey::recordedCalls()`, `Pey::callsTo()`, `Pey::tenantFake()` (one fake per tenant, in `FakeTenantClients`), and the `pey:webhook:sign` samples (`Console\WebhookSamples`, from its simulations) | Built as `new FakePeyClient(allowedClabes, ClockInterface)` from `pey.allowed_clabes` (or the given list) and the container clock. Calls are read through `recordedCalls()` and `callsTo()`. Ids come from a per-instance sequence, so two tenants' fakes can repeat an id (open gap 5). |
 | `Testing\WebhookSigner`, `SignedWebhook` | `pey:webhook:sign`, `InteractsWithPey::postPeyWebhook()` | Pass the timestamp from the Laravel clock. The signer defaults to `time()`. |
 | `Testing\SimulatedPayment` | `InteractsWithPey::postPeyWebhook()` | Its `webhookBody` is posted as is. |
 | `Validation\Clabe::mask()` | CLABEs in logs and output | |
@@ -59,3 +59,7 @@ What this bridge uses from `dev1/pey-php-sdk`, and the version it was checked ag
    - `BankAccountUpdated::$clabe` is the full CLABE, and `UnknownEvent::$payload` is the whole verified body, decoded. Both end up in queue payloads when listeners are queued.
    - The maintainer chose (2026-11-20) to document it on the Laravel events and in the README rather than filter the core objects.
 4. **Status of a successful response (optional).** `pey:check` prints "HTTP 2xx" because the core accepts any 2xx and does not expose which one. The exact status is only in a debug log record, which is not a contract. If it matters, the core could expose it on its result objects or through a documented log context.
+5. **Fake ids unique across instances.** Proposed for core 0.1.4 on 2026-12-03; not released yet.
+   - `FakePeyClient` numbers its ULIDs, QR ids and folios per instance (`FakeState`), so each tenant's fake (`FakeTenantClients`) starts from the same ids. Records are isolated, but two tenants' first QR share an id, so a test cannot prove isolation once both tenants hold transactions.
+   - Proposal: `new FakePeyClient(array $allowedClabes = [], ClockInterface $clock = new SystemClock(), bool $uniqueIds = false)`. With `true`, ids are unique across every instance in the process, in the same formats; the default stays as it is.
+   - When it is released: require `^0.1.4`, pass `uniqueIds: true` in `FakeTenantClients::for()` (marked with a TODO), and add a test where both tenants create transactions and neither can read the other's.

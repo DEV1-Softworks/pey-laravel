@@ -24,6 +24,8 @@ Then:
 
 The macro returns the `Route`, so you can chain more middleware, such as `->middleware('throttle:120,1')`.
 
+If each tenant connects its own Pey account, register `Route::peyTenantWebhooks()` as well, or instead. It verifies each webhook with that tenant's secrets; see [Multi-tenant](multi-tenant.md#webhooks).
+
 ### CSRF
 
 A webhook is authenticated by its signature, not by a session, so `Route::peyWebhooks()` excludes its route from CSRF verification. That covers Laravel 12's `ValidateCsrfToken` and Laravel 13's `PreventRequestForgery`, including subclasses of your own.
@@ -82,11 +84,12 @@ A new webhook dispatches `PeyWebhookReceived`, then one typed event. All of them
 | `bank.account.updated` | `BankAccountUpdated` | `Dev1\Pey\Webhooks\Event\BankAccountUpdated` |
 | any other type | `UnknownPeyEvent` | `Dev1\Pey\Webhooks\Event\UnknownEvent` |
 
-Each typed event has two properties:
+Each typed event has three properties:
 - `$event`: the SDK's verified event.
 - `$webhook`: the SDK's `VerifiedWebhook`, with its `id`, its `timestamp` and the same event.
+- `$tenant`: the tenant the webhook was sent to, on `Route::peyTenantWebhooks()`, or `null` on `Route::peyWebhooks()`. See [Multi-tenant](multi-tenant.md#events).
 
-`PeyWebhookReceived` has `$webhook` only. `UnknownPeyEvent` means the installed SDK does not model that type yet. It is acknowledged, so Pey stops retrying; upgrade `dev1/pey-php-sdk` to handle it.
+`PeyWebhookReceived` has `$webhook` and `$tenant` only. `UnknownPeyEvent` means the installed SDK does not model that type yet. It is acknowledged, so Pey stops retrying; upgrade `dev1/pey-php-sdk` to handle it.
 
 ## Listeners
 
@@ -133,7 +136,7 @@ Laravel discovers listeners in `app/Listeners` by the event type of their `handl
 
 ### Personal data in queues
 
-Events never carry the raw body, the headers or a secret. But a queued listener stores its event in the queue payload, and in `failed_jobs` if it fails:
+Events never carry the raw body, the headers or a secret; at most a tenant id. But a queued listener stores its event in the queue payload, and in `failed_jobs` if it fails:
 - `BankAccountUpdated` carries the account's full CLABE, the holder's name and, when Pey has it, their RFC (`taxId`).
 - `UnknownPeyEvent` carries the whole verified body, decoded.
 

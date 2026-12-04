@@ -17,8 +17,10 @@ use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
+use Dev1\Pey\Security\Secret;
 use Dev1\Pey\Testing\FakePeyClient;
 use Dev1\Pey\Testing\WebhookSigner;
 use Dev1\Pey\Version;
@@ -42,6 +44,7 @@ use Psr\Log\NullLogger;
 #[UsesClass(LaravelClock::class)]
 #[UsesClass(WebhookDeduplicator::class)]
 #[UsesClass(CacheIdempotencyStore::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class CoreFactoryTest extends TestCase
 {
     /**
@@ -285,6 +288,83 @@ final class CoreFactoryTest extends TestCase
         }
     }
 
+    // --------------------------------------------------------------- tenants
+
+    public function testATenantConfigUsesTheTenantsKeyAndTheGlobalSettings(): void
+    {
+        $config = CoreFactory::tenantConfig(self::repository([
+            'api_key' => TestSecrets::API_KEY,
+            'base_url' => 'https://pey.example.test',
+            'connect_timeout' => '2',
+            'timeout' => '9',
+            'retry' => ['max_retries' => '4'],
+            'allowed_clabes' => TestSecrets::CLABE,
+        ]), new Secret(TestSecrets::tenantApiKey('worker-a')));
+
+        self::assertSame(TestSecrets::tenantApiKey('worker-a'), $config->apiKey()->reveal());
+        self::assertSame('https://pey.example.test', $config->baseUrl());
+        self::assertSame(2.0, $config->connectTimeout());
+        self::assertSame(9.0, $config->timeout());
+        self::assertSame(4, $config->retryPolicy()->maxRetries);
+        self::assertSame([TestSecrets::CLABE], $config->allowedClabes());
+    }
+
+    public function testATenantConfigNeedsNoGlobalKey(): void
+    {
+        $config = CoreFactory::tenantConfig(self::repository(), new Secret(TestSecrets::tenantApiKey('worker-a')));
+
+        self::assertSame(Config::DEFAULT_BASE_URL, $config->baseUrl());
+    }
+
+    public function testATenantConfigStillValidatesTheGlobalSettings(): void
+    {
+        $this->expectException(ConfigurationException::class);
+        $this->expectExceptionMessage('The pey.timeout setting (PEY_TIMEOUT) must be a number of seconds.');
+
+        CoreFactory::tenantConfig(self::repository(['timeout' => 'soon']), new Secret(TestSecrets::tenantApiKey('worker-a')));
+    }
+
+    public function testATenantVerifierUsesTheTenantsSecretsAndTheGlobalTolerance(): void
+    {
+        $this->freezeTime();
+        $verifier = CoreFactory::tenantWebhookVerifier(
+            self::repository(['webhooks' => ['secrets' => [TestSecrets::webhookSecret()], 'tolerance' => '60']]),
+            [new Secret(TestSecrets::tenantWebhookSecret('worker-a')), new Secret(TestSecrets::previousTenantWebhookSecret('worker-a'))],
+            new LaravelClock(),
+        );
+        $previous = WebhookSigner::sign(TestSecrets::previousTenantWebhookSecret('worker-a'), self::WEBHOOK_BODY, 'msg_tenant', Date::now()->getTimestamp());
+        $global = WebhookSigner::sign(TestSecrets::webhookSecret(), self::WEBHOOK_BODY, 'msg_global', Date::now()->getTimestamp());
+
+        self::assertSame('msg_tenant', $verifier->verify($previous->body, $previous->headers)->id);
+
+        try {
+            $verifier->verify($global->body, $global->headers);
+            self::fail('The global secret must not verify a tenant webhook.');
+        } catch (WebhookVerificationException $e) {
+            self::assertSame(VerificationFailure::InvalidSignature, $e->failure());
+        }
+
+        $this->travel(61)->seconds();
+        try {
+            $verifier->verify($previous->body, $previous->headers);
+            self::fail('Expected a WebhookVerificationException.');
+        } catch (WebhookVerificationException $e) {
+            self::assertSame(VerificationFailure::TimestampTooOld, $e->failure());
+        }
+    }
+
+    public function testTenantFakesUseTheConfiguredOrTheGivenAllowlist(): void
+    {
+        $configured = CoreFactory::tenantFakes(self::repository(['allowed_clabes' => TestSecrets::CLABE]), new LaravelClock());
+        self::registerBankAccount($configured->for('worker-a'), TestSecrets::CLABE);
+
+        $given = CoreFactory::tenantFakes(self::repository(['allowed_clabes' => TestSecrets::CLABE]), new LaravelClock(), [TestSecrets::OTHER_CLABE]);
+        self::registerBankAccount($given->for('worker-a'), TestSecrets::OTHER_CLABE);
+
+        $this->expectException(BankAccountNotAllowedException::class);
+        self::registerBankAccount($given->for('worker-a'), TestSecrets::CLABE);
+    }
+
     // ------------------------------------------------------------------ fake
 
     public function testItBuildsAFakeClientWithoutAnyPeySetting(): void
@@ -469,6 +549,14 @@ final class CoreFactoryTest extends TestCase
         self::assertNull(CoreFactory::dedupStoreWarning(self::repository(), true, false));
     }
 
+    public function testTenantsPutWebhooksInUseWithoutAGlobalSecret(): void
+    {
+        $repository = self::repository([], ['default' => 'local', 'stores' => ['local' => ['driver' => 'file']]]);
+
+        self::assertNull(CoreFactory::dedupStoreWarning($repository, true, false));
+        self::assertStringStartsWith('The Pey webhook dedup store uses the file cache driver', (string) CoreFactory::dedupStoreWarning($repository, true, false, tenantsInUse: true));
+    }
+
     public function testTheWarningIsAboutTheConfiguredDedupStore(): void
     {
         $repository = self::repository(
@@ -635,7 +723,13 @@ final class CoreFactoryTest extends TestCase
             'API key' => 'missing',
             'Allowlisted CLABEs' => '0',
             'Webhook secrets' => '0',
+            'Tenant resolver' => 'not bound',
         ], CoreFactory::about(self::repository()));
+    }
+
+    public function testAboutReportsABoundTenantResolver(): void
+    {
+        self::assertSame('bound', CoreFactory::about(self::repository(), tenantResolverBound: true)['Tenant resolver']);
     }
 
     public function testAboutReportsConfiguredSettingsWithoutShowingThem(): void
@@ -646,9 +740,9 @@ final class CoreFactoryTest extends TestCase
             'webhooks' => ['secrets' => [TestSecrets::webhookSecret(), TestSecrets::previousWebhookSecret()]],
         ]));
 
-        self::assertSame('configured', $about['API key'] ?? null);
-        self::assertSame('2', $about['Allowlisted CLABEs'] ?? null);
-        self::assertSame('2', $about['Webhook secrets'] ?? null);
+        self::assertSame('configured', $about['API key']);
+        self::assertSame('2', $about['Allowlisted CLABEs']);
+        self::assertSame('2', $about['Webhook secrets']);
 
         $shown = implode("\n", $about);
         foreach ([TestSecrets::API_KEY, TestSecrets::webhookSecret(), TestSecrets::previousWebhookSecret(), TestSecrets::CLABE, TestSecrets::OTHER_CLABE] as $hidden) {
@@ -660,7 +754,7 @@ final class CoreFactoryTest extends TestCase
     {
         $about = CoreFactory::about(self::repository(['base_url' => 'https://user:hunter2@Pey.Example.test:8443/v1/?token=abc#top']));
 
-        self::assertSame('https://pey.example.test:8443/v1', $about['Base URL'] ?? null);
+        self::assertSame('https://pey.example.test:8443/v1', $about['Base URL']);
     }
 
     /**

@@ -90,15 +90,34 @@ final class PaidOrderTest extends TestCase
 
 The trait adds four helpers:
 - **`fakePey(?array $allowedClabes = null)`** calls `Pey::fake()` and returns the fake.
-- **`postPeyWebhook($webhook, ?string $uri = null, ?string $id = null)`** signs `$webhook` with the SDK's `WebhookSigner` on Laravel's clock, and posts the raw body and the `webhook-*` headers, as Pey would.
+- **`postPeyWebhook($webhook, ?string $uri = null, ?string $id = null, ?string $tenant = null)`** signs `$webhook` with the SDK's `WebhookSigner` on Laravel's clock, and posts the raw body and the `webhook-*` headers, as Pey would.
   - `$webhook` is what a simulation returned, or a body string, such as the one `activateBankAccount()` returns.
   - It goes to the `pey.webhooks` route, or `/webhooks/pey` when the route has another name.
   - It signs with your configured webhook secret. When none is configured, it configures a random one for the test.
   - Pass the same `$id` twice to send the same webhook twice: the second answer is `{"status":"duplicate"}`.
+  - With a `$tenant`, it signs with that tenant's current webhook secret and posts to the tenant's URL on `Route::peyTenantWebhooks()`. See [Multi-tenant](multi-tenant.md#testing).
 - **`assertPeyWebhookDispatched($eventClass, ?Closure $callback = null, int $times = 1)`** asserts that a package event was dispatched exactly `$times` times. Only events the callback accepts count.
 - **`assertPeyWebhookNotDispatched($eventClass, ?Closure $callback = null)`** asserts that it was not dispatched.
 
 The assertions also see events that `Event::fake()` kept from your listeners. Without `Event::fake()`, your listeners run. A listener that confirms the payment with `Pey::transactions()->get()` then sees the fake's paid transaction, so you can test the whole flow.
+
+## Tenants
+
+`Pey::fake()` also gives each tenant its own fake, which `Pey::forTenant()` returns and `Pey::tenantFake($tenant)` exposes for simulations:
+
+```php
+use Dev1\Pey\Dto\Request\CreateQrRequest;
+use Dev1\Pey\Laravel\Facades\Pey;
+
+Pey::fake();
+
+$qr = Pey::forTenant('worker-42')->codi()->createQr(new CreateQrRequest('150.00'));   // or let your code create it
+$payment = Pey::tenantFake('worker-42')->simulateQrPayment($qr->id);
+
+$calls = Pey::tenantFake('worker-42')->callsTo('codi.createQr');
+```
+
+Each tenant's fake keeps its own calls and transactions, so a tenant cannot read another tenant's transaction. Your `TenantCredentialsResolver` runs as in production. See [Multi-tenant](multi-tenant.md#testing).
 
 ## Time
 

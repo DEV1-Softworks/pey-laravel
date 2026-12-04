@@ -67,4 +67,47 @@ final class WebhookDeduplicatorTest extends TestCase
         self::assertTrue($this->store->has('pey:webhook:' . hash('sha256', $id)));
         self::assertFalse($this->store->has($id));
     }
+
+    // -------------------------------------------------------------- tenants
+
+    public function testEachTenantClaimsItsOwnIds(): void
+    {
+        self::assertTrue($this->deduplicator->claim('msg_1', 'worker-a'));
+        self::assertFalse($this->deduplicator->claim('msg_1', 'worker-a'));
+
+        // One tenant cannot make another tenant's delivery, or a delivery to
+        // the global route, look like a duplicate.
+        self::assertTrue($this->deduplicator->claim('msg_1', 'worker-b'));
+        self::assertTrue($this->deduplicator->claim('msg_1'));
+        self::assertFalse($this->deduplicator->claim('msg_1'));
+    }
+
+    public function testReleasingATenantsIdLeavesTheOthersClaimed(): void
+    {
+        $this->deduplicator->claim('msg_1', 'worker-a');
+        $this->deduplicator->claim('msg_1', 'worker-b');
+        $this->deduplicator->claim('msg_1');
+
+        $this->deduplicator->release('msg_1', 'worker-a');
+
+        self::assertTrue($this->deduplicator->claim('msg_1', 'worker-a'));
+        self::assertFalse($this->deduplicator->claim('msg_1', 'worker-b'));
+        self::assertFalse($this->deduplicator->claim('msg_1'));
+    }
+
+    public function testATenantAndAnIdCannotBeChosenToCollideWithAnotherPair(): void
+    {
+        self::assertTrue($this->deduplicator->claim('bc', 'a'));
+
+        self::assertTrue($this->deduplicator->claim('c', 'ab'));
+        self::assertTrue($this->deduplicator->claim('1:abc'));
+    }
+
+    public function testATenantsCacheKeyHashesTheTenantAndTheId(): void
+    {
+        $this->deduplicator->claim('msg_1', 'worker-a');
+
+        self::assertTrue($this->store->has('pey:webhook:tenant:' . hash('sha256', '8:worker-amsg_1')));
+        self::assertFalse($this->store->has('pey:webhook:' . hash('sha256', 'msg_1')));
+    }
 }

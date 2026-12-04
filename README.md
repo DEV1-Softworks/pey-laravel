@@ -122,6 +122,7 @@ To try it locally, `php artisan pey:webhook:sign codi.qr.payment_received` print
 - [Webhooks](docs/webhooks.md): the route, CSRF, duplicates, events, queued listeners and confirming payments
 - [Idempotency](docs/idempotency.md): creating each charge at most once, and the store it needs
 - [Testing](docs/testing.md): `Pey::fake()`, simulated payments and signed test webhooks
+- [Multi-tenant](docs/multi-tenant.md): one Pey account per tenant, with its own API key and webhook secrets
 - [Security](docs/security.md): what the package protects, and what remains your responsibility
 
 The SDK's own [documentation](https://github.com/DEV1-Softworks/pey-php-sdk/tree/master/docs) covers the client itself: amounts, request objects, errors and known gaps in Pey's API.

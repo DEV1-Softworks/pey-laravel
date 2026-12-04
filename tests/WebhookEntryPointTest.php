@@ -9,13 +9,19 @@ use PHPUnit\Framework\TestCase as PHPUnitTestCase;
 
 /**
  * Only the SDK parses webhook bodies, and only after verifying them. The
- * package reads nothing from a request but its raw body, its headers and the
- * attribute the middleware sets.
+ * package reads nothing from a request but its raw body, its headers, the
+ * attributes the middleware sets and, for the tenant route, the `{tenant}`
+ * segment of the URL.
  */
 #[CoversNothing]
 final class WebhookEntryPointTest extends PHPUnitTestCase
 {
-    private const ALLOWED = ['getContent', 'headers->all', 'attributes->get', 'attributes->set'];
+    /**
+     * `route` is there for `VerifyPeyTenantWebhook` only, which reads the
+     * tenant from the URL before verifying; the body stays unread until then.
+     * The second test keeps it to that one parameter.
+     */
+    private const ALLOWED = ['getContent', 'headers->all', 'attributes->get', 'attributes->set', 'route'];
 
     public function testThePackageReadsOnlyTheRawBodyAndTheHeadersOfARequest(): void
     {
@@ -31,6 +37,21 @@ final class WebhookEntryPointTest extends PHPUnitTestCase
         }
 
         self::assertArrayHasKey('getContent', $uses);
+    }
+
+    public function testTheRouteIsReadForTheTenantParameterOnly(): void
+    {
+        $readers = [];
+        foreach (self::sources() as $file => $source) {
+            if (preg_match('/\$request->route\(/', $source) === 1) {
+                $readers[] = basename($file);
+                self::assertSame(1, preg_match_all('/\$request->route\(\)/', $source), $file);
+                self::assertSame(1, preg_match_all('/->originalParameter\(self::PARAMETER\)/', $source), $file);
+                self::assertSame(0, preg_match('/->(?:parameter|parameters|parametersWithoutNulls|originalParameters)\(/', $source), $file);
+            }
+        }
+
+        self::assertSame(['VerifyPeyTenantWebhook.php'], $readers);
     }
 
     public function testThePackageNeverDecodesJson(): void

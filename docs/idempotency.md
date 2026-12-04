@@ -51,6 +51,8 @@ final class ChargeOrder
 
 Calling again with the same key and the same request returns the stored result **without calling Pey**. Every retry of the same order must therefore use the same key.
 
+When each tenant connects its own Pey account, use `Pey::idempotentFor($tenant)` instead: it calls Pey with that tenant's key and keeps the tenant's records apart. See [Multi-tenant](multi-tenant.md#call-pey-for-a-tenant).
+
 ## What happens on each call
 
 | The key… | Result |

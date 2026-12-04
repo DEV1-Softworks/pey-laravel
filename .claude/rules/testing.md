@@ -31,6 +31,12 @@
     - It uses database 15 and a random key prefix per test, and never flushes.
     - Locally: `docker run -d --rm --name pey-laravel-redis -p 127.0.0.1:6380:6379 redis:7.4-alpine`, then `PEY_TEST_REDIS_HOST=127.0.0.1 PEY_TEST_REDIS_PORT=6380 composer test`. `PEY_TEST_REDIS_CLIENT` picks `phpredis` or `predis`; predis is a dev dependency, so no extension is needed.
 - **Commands**: non-zero exit codes on failure. Output contains no key, no full CLABE and no response body.
+- **Tenants**:
+  - Use `tests/Support/ArrayTenantResolver.php` (it records every tenant it is asked for) and the `TestSecrets::tenant*()` helpers. Never bind a resolver in `TestCase`: the default is "no resolver bound".
+  - Without a resolver, the app boots and lists routes, and each tenant feature throws a `ConfigurationException` naming the interface.
+  - Prove isolation both ways: a tenant's key on the wire (`tests/Support/RecordingHttpClient.php`), its own fake, its own idempotency records and its own webhook ids, against another tenant and against the global account.
+  - Tenant webhooks: unknown tenant and tenant without secret answer `404` without reading the body; another tenant's or the global signature answers `400`; logs carry the tenant and no secret.
+  - Every event serializes with its tenant, and a 0.1.0 payload (without `tenant`) unserializes with `null`.
 
 ## Documentation
 
@@ -43,7 +49,7 @@
 
 ## Coverage
 
-- At least 90% line coverage on `src/`, and 100% on `src/Http/Middleware`, `src/Webhooks` and `src/Idempotency`. `tools/coverage-check.php` enforces this in CI; run it locally with `composer test:coverage`.
+- At least 90% line coverage on `src/`, and 100% on `src/Http/Middleware`, `src/Webhooks`, `src/Idempotency` and `src/Tenancy`. `tools/coverage-check.php` enforces this in CI; run it locally with `composer test:coverage`.
 
 ## Matrix
 
