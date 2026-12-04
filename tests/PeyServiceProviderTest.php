@@ -15,6 +15,7 @@ use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
 use Dev1\Pey\Laravel\Tests\Support\RecordingLogger;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
@@ -44,6 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
 #[UsesClass(VerifyPeyWebhook::class)]
 #[UsesClass(WebhookDeduplicator::class)]
 #[UsesClass(WebhookVerification::class)]
+#[UsesClass(PeyTenants::class)]
 final class PeyServiceProviderTest extends TestCase
 {
     public function testItIsRegisteredWhenTheApplicationBoots(): void
@@ -271,6 +273,13 @@ final class PeyServiceProviderTest extends TestCase
         self::assertContains(VerifyPeyWebhook::class, $router->gatherRouteMiddleware($webhook));
     }
 
+    public function testTenantsAreBuiltForEachUse(): void
+    {
+        $app = $this->application();
+
+        self::assertNotSame($app->make(PeyTenants::class), $app->make(PeyTenants::class));
+    }
+
     public function testTheWebhookRouteIsListed(): void
     {
         Route::peyWebhooks();
@@ -335,6 +344,7 @@ final class PeyServiceProviderTest extends TestCase
         yield 'idempotency store' => [IdempotencyStore::class];
         yield 'cache idempotency store' => [CacheIdempotencyStore::class];
         yield 'idempotent requests' => [IdempotentRequests::class];
+        yield 'tenants' => [PeyTenants::class];
     }
 
     /**

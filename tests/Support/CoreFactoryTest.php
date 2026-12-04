@@ -17,8 +17,10 @@ use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
+use Dev1\Pey\Security\Secret;
 use Dev1\Pey\Testing\FakePeyClient;
 use Dev1\Pey\Testing\WebhookSigner;
 use Dev1\Pey\Version;
@@ -42,6 +44,7 @@ use Psr\Log\NullLogger;
 #[UsesClass(LaravelClock::class)]
 #[UsesClass(WebhookDeduplicator::class)]
 #[UsesClass(CacheIdempotencyStore::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class CoreFactoryTest extends TestCase
 {
     /**
@@ -283,6 +286,54 @@ final class CoreFactoryTest extends TestCase
         } catch (WebhookVerificationException $e) {
             self::assertSame(VerificationFailure::TimestampTooOld, $e->failure());
         }
+    }
+
+    // --------------------------------------------------------------- tenants
+
+    public function testATenantConfigUsesTheTenantsKeyAndTheGlobalSettings(): void
+    {
+        $config = CoreFactory::tenantConfig(self::repository([
+            'api_key' => TestSecrets::API_KEY,
+            'base_url' => 'https://pey.example.test',
+            'connect_timeout' => '2',
+            'timeout' => '9',
+            'retry' => ['max_retries' => '4'],
+            'allowed_clabes' => TestSecrets::CLABE,
+        ]), new Secret(TestSecrets::tenantApiKey('worker-a')));
+
+        self::assertSame(TestSecrets::tenantApiKey('worker-a'), $config->apiKey()->reveal());
+        self::assertSame('https://pey.example.test', $config->baseUrl());
+        self::assertSame(2.0, $config->connectTimeout());
+        self::assertSame(9.0, $config->timeout());
+        self::assertSame(4, $config->retryPolicy()->maxRetries);
+        self::assertSame([TestSecrets::CLABE], $config->allowedClabes());
+    }
+
+    public function testATenantConfigNeedsNoGlobalKey(): void
+    {
+        $config = CoreFactory::tenantConfig(self::repository(), new Secret(TestSecrets::tenantApiKey('worker-a')));
+
+        self::assertSame(Config::DEFAULT_BASE_URL, $config->baseUrl());
+    }
+
+    public function testATenantConfigStillValidatesTheGlobalSettings(): void
+    {
+        $this->expectException(ConfigurationException::class);
+        $this->expectExceptionMessage('The pey.timeout setting (PEY_TIMEOUT) must be a number of seconds.');
+
+        CoreFactory::tenantConfig(self::repository(['timeout' => 'soon']), new Secret(TestSecrets::tenantApiKey('worker-a')));
+    }
+
+    public function testTenantFakesUseTheConfiguredOrTheGivenAllowlist(): void
+    {
+        $configured = CoreFactory::tenantFakes(self::repository(['allowed_clabes' => TestSecrets::CLABE]), new LaravelClock());
+        self::registerBankAccount($configured->for('worker-a'), TestSecrets::CLABE);
+
+        $given = CoreFactory::tenantFakes(self::repository(['allowed_clabes' => TestSecrets::CLABE]), new LaravelClock(), [TestSecrets::OTHER_CLABE]);
+        self::registerBankAccount($given->for('worker-a'), TestSecrets::OTHER_CLABE);
+
+        $this->expectException(BankAccountNotAllowedException::class);
+        self::registerBankAccount($given->for('worker-a'), TestSecrets::CLABE);
     }
 
     // ------------------------------------------------------------------ fake

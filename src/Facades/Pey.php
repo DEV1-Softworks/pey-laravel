@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Dev1\Pey\Laravel\Facades;
 
 use Dev1\Pey\Exception\ConfigurationException;
+use Dev1\Pey\Idempotency\IdempotentRequests;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
 use Dev1\Pey\PeyClientInterface;
 use Dev1\Pey\Resources\BankAccountsInterface;
 use Dev1\Pey\Resources\CodiInterface;
@@ -27,6 +30,9 @@ use Psr\Clock\ClockInterface;
  *
  * Before fulfilling an order, confirm its payment with
  * `Pey::transactions()->get($id)`. A webhook alone is not proof of payment.
+ *
+ * When each tenant connects its own Pey account, `Pey::forTenant($tenant)`
+ * and `Pey::idempotentFor($tenant)` use that tenant's API key instead.
  *
  * @method static CodiInterface         codi()
  * @method static BankAccountsInterface bankAccounts()
@@ -51,6 +57,10 @@ final class Pey extends Facade
      * - It uses the container's clock, so `$this->travelTo()` moves its
      *   timestamps.
      * - Every call returns a new, empty fake.
+     * - Tenants get fakes too: from now on, `Pey::forTenant($tenant)` returns
+     *   the tenant's own FakePeyClient (see tenantFake()), with its own state.
+     *   The TenantCredentialsResolver is still asked, so an unknown tenant
+     *   fails as in production.
      *
      * The fake records every call (see recordedCalls() and callsTo()) and
      * simulates payments and failures: `simulateQrPayment()`,
@@ -64,10 +74,52 @@ final class Pey extends Facade
     {
         $app = self::application();
         $fake = CoreFactory::fakeClient($app->make(Repository::class), $app->make(ClockInterface::class), $allowedClabes);
+        $tenantFakes = CoreFactory::tenantFakes($app->make(Repository::class), $app->make(ClockInterface::class), $allowedClabes);
 
         self::swap($fake);
+        $app->instance(FakeTenantClients::class, $tenantFakes);
 
         return $fake;
+    }
+
+    /**
+     * A client that calls Pey with the tenant's own API key, from the bound
+     * TenantCredentialsResolver. After fake(), the tenant's FakePeyClient.
+     *
+     * Each call asks the resolver again and builds a new client: keep it in a
+     * variable for a batch of calls. See PeyTenants.
+     *
+     * @throws ConfigurationException when no resolver is bound, the tenant is unknown, or a setting or the tenant's key is invalid
+     * @throws \InvalidArgumentException when the tenant is an empty string
+     */
+    public static function forTenant(string $tenant): PeyClientInterface
+    {
+        return self::tenants()->client($tenant);
+    }
+
+    /**
+     * The SDK's IdempotentRequests on the tenant's client, with records kept
+     * apart from every other tenant's. Create a tenant's charges through it.
+     *
+     * @throws ConfigurationException when no resolver is bound, the tenant is unknown, or a setting or the tenant's key is invalid
+     * @throws \InvalidArgumentException when the tenant is an empty string
+     */
+    public static function idempotentFor(string $tenant): IdempotentRequests
+    {
+        return self::tenants()->idempotentRequests($tenant);
+    }
+
+    /**
+     * The tenant's FakePeyClient, to simulate its payments and read its
+     * recorded calls. Call fake() first. It is the client that
+     * `Pey::forTenant($tenant)` returns until the next fake().
+     *
+     * @throws \LogicException        when the client is not faked
+     * @throws ConfigurationException when no resolver is bound or the tenant is unknown
+     */
+    public static function tenantFake(string $tenant): FakePeyClient
+    {
+        return self::tenants()->fake($tenant);
     }
 
     /**
@@ -112,6 +164,11 @@ final class Pey extends Facade
         return $client instanceof FakePeyClient
             ? $client
             : throw new \LogicException('The Pey client is not faked. Call Pey::fake() before reading its recorded calls.');
+    }
+
+    private static function tenants(): PeyTenants
+    {
+        return self::application()->make(PeyTenants::class);
     }
 
     private static function application(): Application

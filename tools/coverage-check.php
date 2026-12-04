@@ -19,6 +19,7 @@ const COVERAGE_THRESHOLDS = [
     'src' => 90,
     'src/Http/Middleware' => 100,
     'src/Idempotency' => 100,
+    'src/Tenancy' => 100,
     'src/Webhooks' => 100,
 ];
 

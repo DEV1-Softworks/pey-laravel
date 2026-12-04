@@ -14,6 +14,7 @@ use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Testing\InteractsWithPey;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
@@ -37,6 +38,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(WebhookEvents::class)]
 #[UsesClass(PeyWebhookReceived::class)]
 #[UsesClass(CodiQrPaymentReceived::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class InteractsWithPeyWithoutNamedRouteTest extends TestCase
 {
     use InteractsWithPey;

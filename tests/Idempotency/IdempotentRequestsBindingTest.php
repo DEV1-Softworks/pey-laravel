@@ -19,6 +19,7 @@ use Dev1\Pey\Laravel\Facades\Pey;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Tests\Support\RecordingLogger;
 use Dev1\Pey\Laravel\Tests\Support\ReentrantPeyClient;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
@@ -38,6 +39,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(LaravelClock::class)]
 #[UsesClass(CacheIdempotencyStore::class)]
 #[UsesClass(Pey::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class IdempotentRequestsBindingTest extends TestCase
 {
     private const KEY = 'order-1:qr';

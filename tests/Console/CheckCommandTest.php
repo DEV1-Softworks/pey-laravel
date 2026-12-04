@@ -16,6 +16,7 @@ use Dev1\Pey\Laravel\Facades\Pey;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
@@ -32,6 +33,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(Pey::class)]
 #[UsesClass(CacheIdempotencyStore::class)]
 #[UsesClass(WebhookDeduplicator::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class CheckCommandTest extends TestCase
 {
     public function testItPassesAndReadsTheFirstPageOnce(): void

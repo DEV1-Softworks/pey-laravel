@@ -9,6 +9,7 @@ use Dev1\Pey\Exception\ConfigurationException;
 use Dev1\Pey\Http\RetryPolicy;
 use Dev1\Pey\Idempotency\IdempotentRequests;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\Security\Secret;
 use Dev1\Pey\Testing\FakePeyClient;
@@ -65,14 +66,19 @@ final class CoreFactory
         $apiKey = self::optionalSecret($config, 'pey.api_key')
             ?? throw ConfigurationException::because('The Pey API key is not configured. Set PEY_API_KEY in your environment (config key pey.api_key).');
 
-        return new Config(
-            apiKey: $apiKey,
-            baseUrl: self::optionalString($config, 'pey.base_url') ?? Config::DEFAULT_BASE_URL,
-            connectTimeout: self::seconds($config, 'pey.connect_timeout', Config::DEFAULT_CONNECT_TIMEOUT),
-            timeout: self::seconds($config, 'pey.timeout', Config::DEFAULT_TIMEOUT),
-            allowedClabes: self::allowedClabes($config),
-            retryPolicy: new RetryPolicy(self::integer($config, 'pey.retry.max_retries', RetryPolicy::DEFAULT_MAX_RETRIES)),
-        );
+        return self::configWith($config, $apiKey);
+    }
+
+    /**
+     * The SDK Config of one tenant: the tenant's API key, with the global base
+     * URL, timeouts, retry policy and CLABE allowlist. It never reads
+     * `pey.api_key`, so an application with tenants only needs no global key.
+     *
+     * @throws ConfigurationException when a global setting or the tenant's key is invalid
+     */
+    public static function tenantConfig(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] Secret $apiKey): Config
+    {
+        return self::configWith($config, $apiKey);
     }
 
     /**
@@ -224,6 +230,18 @@ final class CoreFactory
     }
 
     /**
+     * The tenants' fakes, with the same allowlist and clock as fakeClient().
+     *
+     * @param list<string>|null $allowedClabes null for the configured `pey.allowed_clabes`
+     *
+     * @throws ConfigurationException when the setting has the wrong type
+     */
+    public static function tenantFakes(#[\SensitiveParameter] Repository $config, ClockInterface $clock, ?array $allowedClabes = null): FakeTenantClients
+    {
+        return new FakeTenantClients($allowedClabes ?? self::allowedClabes($config), $clock);
+    }
+
+    /**
      * The webhook secret new webhooks are signed with (the first configured
      * one), or null when none is configured.
      *
@@ -259,6 +277,21 @@ final class CoreFactory
             'Allowlisted CLABEs' => self::describe(static fn(): string => (string) \count(array_unique(self::allowedClabes($config)))),
             'Webhook secrets' => self::describe(static fn(): string => (string) \count(self::webhookSecrets($config))),
         ];
+    }
+
+    /**
+     * @throws ConfigurationException
+     */
+    private static function configWith(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] Secret $apiKey): Config
+    {
+        return new Config(
+            apiKey: $apiKey,
+            baseUrl: self::optionalString($config, 'pey.base_url') ?? Config::DEFAULT_BASE_URL,
+            connectTimeout: self::seconds($config, 'pey.connect_timeout', Config::DEFAULT_CONNECT_TIMEOUT),
+            timeout: self::seconds($config, 'pey.timeout', Config::DEFAULT_TIMEOUT),
+            allowedClabes: self::allowedClabes($config),
+            retryPolicy: new RetryPolicy(self::integer($config, 'pey.retry.max_retries', RetryPolicy::DEFAULT_MAX_RETRIES)),
+        );
     }
 
     /**

@@ -12,8 +12,16 @@ use Dev1\Pey\Exception\ConfigurationException;
 use Dev1\Pey\Exception\NotFoundException;
 use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Facades\Pey;
+use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
+use Dev1\Pey\Laravel\Idempotency\TenantIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentials;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
+use Dev1\Pey\Laravel\Tenancy\TenantLogger;
+use Dev1\Pey\Laravel\Tests\Support\ArrayTenantResolver;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\PeyClient;
@@ -30,6 +38,12 @@ use Psr\Clock\ClockInterface;
 #[UsesClass(CoreFactory::class)]
 #[UsesClass(PeyServiceProvider::class)]
 #[UsesClass(LaravelClock::class)]
+#[UsesClass(FakeTenantClients::class)]
+#[UsesClass(PeyTenants::class)]
+#[UsesClass(TenantCredentials::class)]
+#[UsesClass(TenantLogger::class)]
+#[UsesClass(TenantIdempotencyStore::class)]
+#[UsesClass(CacheIdempotencyStore::class)]
 final class PeyTest extends TestCase
 {
     private const QR_ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
@@ -198,6 +212,79 @@ final class PeyTest extends TestCase
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------- tenants
+
+    public function testForTenantUsesTheTenantsKeyAndNotTheGlobalClient(): void
+    {
+        config()->set('pey.api_key', TestSecrets::API_KEY);
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+
+        $client = Pey::forTenant('worker-a');
+
+        self::assertInstanceOf(PeyClient::class, $client);
+        self::assertNotSame($this->application()->make(PeyClientInterface::class), $client);
+        self::assertNotSame($client, Pey::forTenant('worker-a'));
+    }
+
+    public function testIdempotentForWrapsTheTenantsClient(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+        Pey::fake();
+
+        Pey::idempotentFor('worker-a')->createQr('order-1', new CreateQrRequest('150.00'));
+
+        self::assertCount(1, Pey::tenantFake('worker-a')->callsTo('codi.createQr'));
+        self::assertSame([], Pey::recordedCalls());
+    }
+
+    public function testEachFakeGivesEveryTenantANewFakeOfItsOwn(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a', 'worker-b'));
+        Pey::fake();
+        $first = Pey::tenantFake('worker-a');
+        Pey::forTenant('worker-a')->codi()->createQr(new CreateQrRequest('150.00'));
+
+        self::assertSame($first, Pey::forTenant('worker-a'));
+        self::assertNotSame($first, Pey::tenantFake('worker-b'));
+        self::assertSame([], Pey::tenantFake('worker-b')->recordedCalls());
+        self::assertSame([], Pey::recordedCalls());
+
+        Pey::fake();
+
+        self::assertNotSame($first, Pey::tenantFake('worker-a'));
+        self::assertSame([], Pey::tenantFake('worker-a')->recordedCalls());
+    }
+
+    public function testTenantFakesUseTheGivenAllowlist(): void
+    {
+        config()->set('pey.allowed_clabes', TestSecrets::CLABE);
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+        Pey::fake([TestSecrets::OTHER_CLABE]);
+
+        Pey::forTenant('worker-a')->bankAccounts()->register(new RegisterBankAccountRequest('Main', 'Pey Laravel Test', TestSecrets::OTHER_CLABE, Entity::Business));
+
+        $this->expectException(BankAccountNotAllowedException::class);
+        Pey::forTenant('worker-a')->bankAccounts()->register(new RegisterBankAccountRequest('Main', 'Pey Laravel Test', TestSecrets::CLABE, Entity::Business));
+    }
+
+    public function testTenantFakeNeedsAFake(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Call Pey::fake() before Pey::tenantFake().');
+
+        Pey::tenantFake('worker-a');
+    }
+
+    public function testTenantFeaturesNeedAResolver(): void
+    {
+        $this->expectException(ConfigurationException::class);
+        $this->expectExceptionMessage('Bind Dev1\\Pey\\Laravel\\Tenancy\\TenantCredentialsResolver');
+
+        Pey::forTenant('worker-a');
     }
 
     // ------------------------------------------------------ misuse is explicit

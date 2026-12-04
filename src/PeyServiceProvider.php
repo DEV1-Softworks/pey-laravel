@@ -15,6 +15,7 @@ use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\PeyClient;
 use Dev1\Pey\PeyClientInterface;
@@ -126,6 +127,11 @@ final class PeyServiceProvider extends ServiceProvider
             clock: $app->make(ClockInterface::class),
             logger: self::logger($app),
         ));
+
+        // Not shared: it keeps nothing. Every call asks the application's
+        // TenantCredentialsResolver again, so no tenant client or secret
+        // outlives the call that needed it, and Pey::fake() applies.
+        $this->app->bind(PeyTenants::class, static fn(Container $app): PeyTenants => new PeyTenants($app, self::logger($app)));
 
         // The configured channel, given to the middleware only: the
         // application's own LoggerInterface binding is never replaced.
