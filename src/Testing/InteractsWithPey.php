@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Dev1\Pey\Laravel\Testing;
 
 use Dev1\Pey\Laravel\Facades\Pey;
+use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyTenantWebhook;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
 use Dev1\Pey\Security\Secret;
 use Dev1\Pey\Testing\FakePeyClient;
 use Dev1\Pey\Testing\SimulatedPayment;
@@ -34,6 +36,16 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
  *
  * $this->postPeyWebhook($payment)->assertOk();
  * $this->assertPeyWebhookDispatched(CodiQrPaymentReceived::class);
+ * ```
+ *
+ * With tenants, pass the tenant:
+ *
+ * ```php
+ * $this->fakePey();
+ * $payment = Pey::tenantFake('worker-42')->simulateQrPayment($qrId);
+ *
+ * $this->postPeyWebhook($payment, tenant: 'worker-42')->assertOk();
+ * $this->assertPeyWebhookDispatched(CodiQrPaymentReceived::class, fn ($event) => $event->tenant === 'worker-42');
  * ```
  *
  * Nothing here talks to Pey: the client is the SDK's FakePeyClient, and
@@ -80,24 +92,36 @@ trait InteractsWithPey
      * signed with the SDK's WebhookSigner on the Laravel clock.
      *
      * Pass what a FakePeyClient simulation returned, or a body (for example
-     * from `activateBankAccount()`). It is signed with the configured webhook
-     * secret; when none is configured, a random one is configured for the
-     * test. Pass the same $id twice to send the same webhook twice.
+     * from `activateBankAccount()`). Pass the same $id twice to send the same
+     * webhook twice.
      *
-     * @param string|null $uri the `pey.webhooks` route (or /webhooks/pey) by default
+     * - Without a tenant, it is signed with the configured webhook secret
+     *   (when none is configured, a random one is configured for the test) and
+     *   posted to the `pey.webhooks` route.
+     * - With a tenant, it is signed with that tenant's current webhook secret,
+     *   from the bound TenantCredentialsResolver, and posted to the tenant's
+     *   URL on the `pey.tenant-webhooks` route. Simulate the payment with
+     *   `Pey::tenantFake($tenant)`.
+     *
+     * @param string|null $uri    the route's URL by default
+     * @param string|null $tenant the tenant the webhook is sent to
      *
      * @return TestResponse<Response>
+     *
+     * @throws \LogicException when the tenant is unknown or has no webhook secret
      */
-    protected function postPeyWebhook(SimulatedPayment|string $webhook, ?string $uri = null, ?string $id = null): TestResponse
+    protected function postPeyWebhook(SimulatedPayment|string $webhook, ?string $uri = null, ?string $id = null, ?string $tenant = null): TestResponse
     {
         $app = $this->peyApplication();
-        $secret = CoreFactory::currentWebhookSecret($app->make(Repository::class)) ?? self::configureFakePeyWebhookSecret($app);
+        $secret = $tenant === null
+            ? CoreFactory::currentWebhookSecret($app->make(Repository::class)) ?? self::configureFakePeyWebhookSecret($app)
+            : self::tenantWebhookSecret($app, $tenant);
         $body = $webhook instanceof SimulatedPayment ? $webhook->webhookBody : $webhook;
 
         $signed = WebhookSigner::sign($secret->reveal(), $body, $id, $app->make(ClockInterface::class)->now()->getTimestamp());
         $server = $this->transformHeadersToServerVars($signed->headers + ['Content-Type' => 'application/json']);
 
-        return $this->call('POST', $uri ?? self::peyWebhookUri($app), [], [], [], $server, $signed->body);
+        return $this->call('POST', $uri ?? ($tenant === null ? self::peyWebhookUri($app) : self::peyTenantWebhookUri($app, $tenant)), [], [], [], $server, $signed->body);
     }
 
     /**
@@ -161,6 +185,24 @@ trait InteractsWithPey
         $app->make(Repository::class)->set('pey.webhooks.secrets', [$secret->reveal()]);
 
         return $secret;
+    }
+
+    private static function tenantWebhookSecret(Application $app, string $tenant): Secret
+    {
+        $credentials = $app->make(PeyTenants::class)->credentials($tenant)
+            ?? throw new \LogicException(\sprintf('The TenantCredentialsResolver returned no credentials for the tenant "%s".', $tenant));
+
+        return $credentials->webhookSecrets[0]
+            ?? throw new \LogicException(\sprintf('The tenant "%s" has no webhook secret to sign with.', $tenant));
+    }
+
+    private static function peyTenantWebhookUri(Application $app, string $tenant): string
+    {
+        try {
+            return $app->make(UrlGenerator::class)->route(PeyServiceProvider::TENANT_WEBHOOK_ROUTE, [VerifyPeyTenantWebhook::PARAMETER => $tenant], false);
+        } catch (RouteNotFoundException) {
+            return str_replace('{tenant}', rawurlencode($tenant), PeyServiceProvider::TENANT_WEBHOOK_URI);
+        }
     }
 
     private static function peyWebhookUri(Application $app): string
