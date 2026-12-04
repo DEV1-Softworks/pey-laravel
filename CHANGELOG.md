@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `dev1/pey-php-sdk` `^0.1.5` (was `^0.1.1`). Core 0.1.4 added the `uniqueIds` option that tenant fakes now use, and 0.1.5 fixed `serialize()` of fakes, which 0.1.4 broke.
+- Each tenant's fake (`Pey::tenantFake()`) uses random ids that no other fake generates, so an id from one tenant is never found through another tenant's client, as with Pey. Before, every tenant's fake numbered its ids from 1, so two tenants' first QR codes shared an id. Tests that hard-coded a tenant fake's id (such as `FAKE000001`) must read it from the result. The global fake still numbers its ids from 1.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added

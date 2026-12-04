@@ -117,7 +117,7 @@ $payment = Pey::tenantFake('worker-42')->simulateQrPayment($qr->id);
 $calls = Pey::tenantFake('worker-42')->callsTo('codi.createQr');
 ```
 
-Each tenant's fake keeps its own calls and transactions, so a tenant cannot read another tenant's transaction. Your `TenantCredentialsResolver` runs as in production. See [Multi-tenant](multi-tenant.md#testing).
+Each tenant's fake keeps its own calls and transactions, so a tenant cannot read another tenant's transaction. Its ids are random and no other fake generates them, so read them from the results instead of hard-coding them. Your `TenantCredentialsResolver` runs as in production. See [Multi-tenant](multi-tenant.md#testing).
 
 ## Time
 
