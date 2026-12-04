@@ -30,6 +30,14 @@ The `VerifyPeyWebhook` middleware is the only entry point. It verifies the raw b
 - **Duplicates:** each webhook id is handled once, through an atomic `add()` on a shared cache store.
 - **Events:** they carry the SDK's verified objects only, never the raw body, the headers or a secret. The package's tests serialize every event as the queue would.
 
+### Tenants never share credentials
+
+When each tenant connects its own Pey account (see [Multi-tenant](multi-tenant.md)):
+- **Credentials:** your `TenantCredentialsResolver` returns them as `Secret` objects. The package asks for them on every use and keeps none, not even in long-running workers. A tenant's client uses that tenant's key only, never `PEY_API_KEY`.
+- **Webhooks:** a tenant's webhook is verified with that tenant's secrets only, so another tenant's signature or the global secret is rejected. An unknown tenant gets a `404` before anything reads the body.
+- **Duplicates and idempotency:** webhook ids and idempotency records are kept per tenant. One tenant can never pre-claim another tenant's webhook id, or reuse another tenant's charge.
+- **Events and logs:** they carry the tenant id, never a tenant's secrets.
+
 ### Charges are never retried
 
 The SDK builds its own HTTP client: exact timeouts, no redirects, TLS verification always on. It never retries a POST. This package never hands it Laravel's HTTP client or any retry middleware, and no setting enables POST retries.
@@ -57,6 +65,8 @@ The SDK builds its own HTTP client: exact timeouts, no redirects, TLS verificati
 - **Protect your queue storage.** A queued `BankAccountUpdated` carries a full CLABE, a name and an RFC, and a queued `UnknownPeyEvent` carries a whole webhook body. The queue driver stores them, and `failed_jobs` keeps them if the listener fails.
 - **Use shared stores.** Webhook deduplication and idempotency are only as strong as their cache stores. Use stores that every worker and server share, and that do not evict early.
 - **Serve the webhook over HTTPS**, and keep the route's URI to yourself.
+- **Protect your tenants' credentials.** Store each tenant's API key and webhook secrets encrypted, return `null` from your resolver for any tenant you don't know, and use random tenant ids rather than sequential or personal ones (see [Multi-tenant](multi-tenant.md#choosing-the-tenant-id)).
+- **Scope your listeners to the tenant.** Confirm a tenant's payment with `Pey::forTenant($event->tenant)`, and look up the order within that tenant.
 - **Rotate secrets** when someone who knew them leaves, with `PEY_WEBHOOK_SECRET_PREVIOUS` during the change (see [Configuration](configuration.md#rotating-the-webhook-secret)).
 - **Allowlist only your own accounts.** Add a CLABE to `PEY_ALLOWED_CLABES` only after verifying the account is yours.
 - **Test with the fake.** Pey has no sandbox. Use [`Pey::fake()`](testing.md) in tests, and very small amounts when you try the real API.

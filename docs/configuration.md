@@ -27,6 +27,8 @@ Every setting is read from the environment by `config/pey.php`. That file holds 
 
 An empty value means the default. In a published `config/pey.php`, you can also give `allowed_clabes` as a list of strings.
 
+Applications whose tenants connect their own Pey accounts don't read each tenant's API key or webhook secrets from here. A resolver supplies them, and every other setting applies to every tenant. See [Multi-tenant](multi-tenant.md).
+
 ## Validation
 
 Nothing is validated while the application boots. Each value is checked when the object that needs it is first resolved:
