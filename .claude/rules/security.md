@@ -37,6 +37,22 @@ These apply on top of the core's rules (`dev1/pey-php-sdk`, `.claude/rules/secur
 - The core events are queued as they are: `BankAccountUpdated` carries the full CLABE, the holder's name and RFC, and `UnknownEvent::$payload` the whole decoded body. This was a maintainer decision (2026-11-20): documented on the events and in the README, not filtered.
 - Every payment event's docblock, the README and the docs say: confirm with `Pey::transactions()->get($id)` before fulfilling.
 
+## 3a. Tenants
+
+- The application binds `TenantCredentialsResolver`. The package never binds one and never ships an in-memory resolver.
+- `TenantCredentials` holds `Secret` objects only. Never copy a tenant's key or secrets into a property, a cache, an event, a log record or an exception. `PeyTenants` is bound non-shared, asks the resolver on every use, and keeps nothing it returns: no tenant client or secret lives in a singleton or survives between requests in Octane or queue workers.
+- A tenant's client uses the tenant's key with the global `pey.*` settings, never `pey.api_key`. Tenant clients get no HTTP client from the bridge, as in section 4.
+- `VerifyPeyTenantWebhook` is the second webhook entry point. Before verification it reads only the `{tenant}` route parameter as written (`Route::originalParameter()`). `WebhookEntryPointTest` keeps `$request->route()` to that one file and that one parameter.
+  - An unknown tenant answers `404 {"error":"unknown_tenant"}` and is not logged. A known tenant without a webhook secret gets the same `404`, logged at `warning` with reason `no_webhook_secret`.
+  - It verifies with that tenant's secrets only (a list, for rotation) and the global tolerance. Another tenant's secret and the global secret are rejected with `400`.
+  - The shared verification and its logging live in `WebhookVerification`, used by both middleware.
+- Deduplicate tenant webhooks on tenant plus `webhook-id`: `pey:webhook:tenant:` + SHA-256 of `strlen(tenant):tenant` + id. The global route keeps its 0.1.0 key.
+- Idempotency records are namespaced per tenant by `TenantIdempotencyStore` (section 6 applies to the store it wraps).
+- Log records about a tenant carry the tenant id under `tenant` (`TenantLogger`). The id is not a secret, but the docs tell applications to use random, non-personal ids.
+- Events carry the tenant id as a trailing nullable `$tenant`, and nothing else from the tenant. `RestoresMissingTenant` sets it to `null` for payloads queued by 0.1.0.
+- A bound resolver counts as webhooks being in use for the boot warning about the dedup store.
+- `pey:check` checks that the binding resolves to a resolver, and never resolves a tenant or prints its credentials.
+
 ## 4. No POST retries
 
 - The core builds its own HTTP client and never retries a POST. Never pass it Laravel's `Http` client, a Guzzle client with retry middleware, or anything else that could resend a request.
