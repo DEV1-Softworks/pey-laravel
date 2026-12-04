@@ -12,9 +12,12 @@ use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Console\CheckCommand;
 use Dev1\Pey\Laravel\Console\SignWebhookCommand;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
+use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyTenantWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\PeyClient;
 use Dev1\Pey\PeyClientInterface;
@@ -58,6 +61,17 @@ final class PeyServiceProvider extends ServiceProvider
      * Where `Route::peyWebhooks()` listens when no URI is given.
      */
     public const WEBHOOK_URI = '/webhooks/pey';
+
+    /**
+     * Name of the route that `Route::peyTenantWebhooks()` registers.
+     */
+    public const TENANT_WEBHOOK_ROUTE = 'pey.tenant-webhooks';
+
+    /**
+     * Where `Route::peyTenantWebhooks()` listens when no URI is given. A URI
+     * of your own must contain `{tenant}`.
+     */
+    public const TENANT_WEBHOOK_URI = '/webhooks/pey/{tenant}';
 
     /**
      * The base CSRF middleware of Laravel 12 and of Laravel 13. Excluding a
@@ -127,6 +141,11 @@ final class PeyServiceProvider extends ServiceProvider
             logger: self::logger($app),
         ));
 
+        // Not shared: it keeps nothing. Every call asks the application's
+        // TenantCredentialsResolver again, so no tenant client or secret
+        // outlives the call that needed it, and Pey::fake() applies.
+        $this->app->bind(PeyTenants::class, static fn(Container $app): PeyTenants => new PeyTenants($app, self::logger($app)));
+
         // The configured channel, given to the middleware only: the
         // application's own LoggerInterface binding is never replaced.
         $this->app->when(VerifyPeyWebhook::class)
@@ -147,7 +166,10 @@ final class PeyServiceProvider extends ServiceProvider
 
         // AboutCommand ships with laravel/framework, not with illuminate/*.
         if (class_exists(AboutCommand::class)) {
-            AboutCommand::add('Pey', fn(): array => CoreFactory::about($this->app->make(Repository::class)));
+            AboutCommand::add('Pey', fn(): array => CoreFactory::about(
+                $this->app->make(Repository::class),
+                $this->app->bound(TenantCredentialsResolver::class),
+            ));
         }
 
         // The webhook is authenticated by its signature, so CSRF does not apply.
@@ -161,12 +183,24 @@ final class PeyServiceProvider extends ServiceProvider
                 ->name(PeyServiceProvider::WEBHOOK_ROUTE);
         });
 
+        // One URL per tenant, verified with that tenant's secrets. Nothing is
+        // checked here: routes load at boot, and a missing resolver or
+        // {tenant} parameter is reported when a webhook arrives.
+        Router::macro('peyTenantWebhooks', function (string $uri = PeyServiceProvider::TENANT_WEBHOOK_URI) use ($csrf): Route {
+            return $this->post($uri, PeyWebhookController::class)
+                ->middleware(VerifyPeyTenantWebhook::class)
+                ->withoutMiddleware($csrf)
+                ->name(PeyServiceProvider::TENANT_WEBHOOK_ROUTE);
+        });
+
         $this->warnAboutTheDedupStore();
     }
 
     /**
      * Logs, at every boot, a dedup store that cannot recognize a repeated
-     * webhook. It reads config only and never throws.
+     * webhook. It reads config only and never throws. A bound
+     * TenantCredentialsResolver means tenant webhooks may be in use, even
+     * without a global webhook secret; it is checked, never resolved.
      */
     private function warnAboutTheDedupStore(): void
     {
@@ -174,6 +208,7 @@ final class PeyServiceProvider extends ServiceProvider
             $this->app->make(Repository::class),
             $this->app->environment('production') === true,
             $this->app->runningUnitTests(),
+            $this->app->bound(TenantCredentialsResolver::class),
         );
 
         if ($warning === null) {

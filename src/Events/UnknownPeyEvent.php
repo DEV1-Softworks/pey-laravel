@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dev1\Pey\Laravel\Events;
 
+use Dev1\Pey\Laravel\Events\Concerns\RestoresMissingTenant;
 use Dev1\Pey\Webhooks\Event\UnknownEvent;
 use Dev1\Pey\Webhooks\VerifiedWebhook;
 
@@ -25,8 +26,16 @@ use Dev1\Pey\Webhooks\VerifiedWebhook;
  */
 final readonly class UnknownPeyEvent
 {
+    use RestoresMissingTenant;
+
     public function __construct(
         public UnknownEvent $event,
         public VerifiedWebhook $webhook,
+        /**
+         * The tenant the webhook was sent to, on `Route::peyTenantWebhooks()`,
+         * or null on `Route::peyWebhooks()`. Confirm a payment with that
+         * tenant's client: `Pey::forTenant($tenant)`.
+         */
+        public ?string $tenant = null,
     ) {}
 }

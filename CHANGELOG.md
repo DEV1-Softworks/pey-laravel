@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Multi-tenant support: one Pey account per tenant, with its own API key and webhook secrets resolved at runtime. It is additive: an application that binds no resolver behaves as in 0.1.0. See `docs/multi-tenant.md`.
+  - `TenantCredentialsResolver::resolve(string $tenant): ?TenantCredentials`, bound by the application. `TenantCredentials` holds the API key and the webhook secrets (current first, then previous) as the SDK's `Secret`.
+  - `Pey::forTenant($tenant)` returns a client that uses the tenant's key with the global base URL, timeouts, retry policy and CLABE allowlist. `Pey::idempotentFor($tenant)` returns the SDK's `IdempotentRequests` on that client, with records namespaced per tenant (hashed keys of 75 characters, within the store contract's 120). `PeyTenants` offers both for injection.
+  - Nothing tenant-specific is cached: the resolver is asked on every use, and every client is built for that call.
+  - Without a bound resolver, nothing fails at boot. Using a tenant feature throws a `ConfigurationException` that names the interface to bind.
+  - `Route::peyTenantWebhooks(string $uri = '/webhooks/pey/{tenant}')` registers a POST route named `pey.tenant-webhooks`, behind the new `VerifyPeyTenantWebhook` middleware and excluded from CSRF verification. It verifies each webhook with that tenant's secrets. An unknown tenant, or one without a webhook secret, gets `404 {"error":"unknown_tenant"}`.
+  - Webhook ids are deduplicated per tenant, so one tenant can never pre-claim another tenant's id. Ids on `Route::peyWebhooks()` keep their 0.1.0 keys.
+  - Log records about a tenant (from its client, its idempotent requests and its webhooks) carry a `tenant` context key, never its secrets.
+  - Every event has a new last property, `?string $tenant = null`. Events that 0.1.0 queued still unserialize, with a `null` tenant.
+  - `Pey::fake()` also gives each tenant its own `FakePeyClient`, available through `Pey::tenantFake($tenant)`. `InteractsWithPey::postPeyWebhook()` takes a `tenant:` argument, signs with that tenant's current secret, and posts to the tenant route.
+  - `php artisan about` shows whether a tenant resolver is bound. `pey:check` checks the binding without resolving any tenant, and passes without `PEY_API_KEY` when a resolver is bound. The boot warning about the webhook dedup store also applies when a resolver is bound.
+
 ## [0.1.0] - 2026-11-21
 
 First release.

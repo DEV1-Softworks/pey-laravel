@@ -18,7 +18,8 @@ use Dev1\Pey\Webhooks\VerifiedWebhook;
  * PeyWebhookReceived, then the typed event that wraps the SDK's event.
  *
  * An SDK event type this bridge does not know yet (from a newer SDK) gets the
- * generic event only.
+ * generic event only. Every event carries the tenant when the webhook came
+ * through `Route::peyTenantWebhooks()`, and null otherwise.
  *
  * @internal
  */
@@ -27,18 +28,19 @@ final class WebhookEvents
     /**
      * @return list<PeyWebhookReceived|CodiQrPaymentReceived|CodiPushNotificationPaymentReceived|PaymentLinkStatusUpdated|BankAccountUpdated|UnknownPeyEvent>
      */
-    public static function for(VerifiedWebhook $webhook): array
+    public static function for(VerifiedWebhook $webhook, ?string $tenant = null): array
     {
         $event = $webhook->event;
         $typed = match (true) {
-            $event instanceof Event\CodiQrPaymentReceived => new CodiQrPaymentReceived($event, $webhook),
-            $event instanceof Event\CodiPushNotificationPaymentReceived => new CodiPushNotificationPaymentReceived($event, $webhook),
-            $event instanceof Event\PaymentLinkStatusUpdated => new PaymentLinkStatusUpdated($event, $webhook),
-            $event instanceof Event\BankAccountUpdated => new BankAccountUpdated($event, $webhook),
-            $event instanceof Event\UnknownEvent => new UnknownPeyEvent($event, $webhook),
+            $event instanceof Event\CodiQrPaymentReceived => new CodiQrPaymentReceived($event, $webhook, $tenant),
+            $event instanceof Event\CodiPushNotificationPaymentReceived => new CodiPushNotificationPaymentReceived($event, $webhook, $tenant),
+            $event instanceof Event\PaymentLinkStatusUpdated => new PaymentLinkStatusUpdated($event, $webhook, $tenant),
+            $event instanceof Event\BankAccountUpdated => new BankAccountUpdated($event, $webhook, $tenant),
+            $event instanceof Event\UnknownEvent => new UnknownPeyEvent($event, $webhook, $tenant),
             default => null,
         };
+        $generic = new PeyWebhookReceived($webhook, $tenant);
 
-        return $typed === null ? [new PeyWebhookReceived($webhook)] : [new PeyWebhookReceived($webhook), $typed];
+        return $typed === null ? [$generic] : [$generic, $typed];
     }
 }

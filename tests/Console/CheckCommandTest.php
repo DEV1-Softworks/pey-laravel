@@ -16,6 +16,11 @@ use Dev1\Pey\Laravel\Facades\Pey;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
+use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentials;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
+use Dev1\Pey\Laravel\Tests\Support\ArrayTenantResolver;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
 use Dev1\Pey\Laravel\Tests\TestCase;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
@@ -32,6 +37,9 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(Pey::class)]
 #[UsesClass(CacheIdempotencyStore::class)]
 #[UsesClass(WebhookDeduplicator::class)]
+#[UsesClass(PeyTenants::class)]
+#[UsesClass(TenantCredentials::class)]
+#[UsesClass(FakeTenantClients::class)]
 final class CheckCommandTest extends TestCase
 {
     public function testItPassesAndReadsTheFirstPageOnce(): void
@@ -207,6 +215,80 @@ final class CheckCommandTest extends TestCase
             }
         }
         self::assertStringContainsString('Allowlisted CLABEs', $passed);
+    }
+
+    public function testATenantOnlyApplicationPassesWithoutAGlobalKeyOrSecret(): void
+    {
+        $resolver = ArrayTenantResolver::withTenants('worker-a');
+        $this->application()->instance(TenantCredentialsResolver::class, $resolver);
+        Pey::fake();
+
+        [$exit, $output] = self::check();
+
+        self::assertSame(0, $exit);
+        self::assertMatchesRegularExpression('/Tenant resolver\W+bound/', $output);
+        self::assertStringContainsString('OK, ' . ArrayTenantResolver::class, $output);
+        self::assertStringContainsString('not configured (no PEY_API_KEY; tenants use their own keys)', $output);
+        self::assertStringContainsString('tenants only (no PEY_WEBHOOK_SECRET)', $output);
+        self::assertMatchesRegularExpression('/Webhook dedup store\W+OK/', $output);
+        self::assertMatchesRegularExpression('/Pey API\W+SKIPPED no PEY_API_KEY/', $output);
+        self::assertStringContainsString('The Pey check passed.', $output);
+        // It checks the binding, never a tenant's credentials.
+        self::assertSame([], $resolver->calls);
+        self::assertSame([], Pey::callsTo('transactions.listForApiKey'));
+    }
+
+    public function testATenantApplicationWithAGlobalKeyStillCallsTheApi(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+        config()->set('pey.api_key', TestSecrets::API_KEY);
+        config()->set('pey.webhooks.secrets', [TestSecrets::webhookSecret()]);
+        self::pay(Pey::fake(), 1);
+
+        [$exit, $output] = self::check();
+
+        self::assertSame(0, $exit);
+        self::assertMatchesRegularExpression('/Webhook verifier\W+OK/', $output);
+        self::assertStringContainsString('OK, HTTP 2xx, 1 transaction on the first page', $output);
+        self::assertStringNotContainsString('tenants only', $output);
+    }
+
+    public function testItFailsWhenTheTenantResolverBindingIsNotAResolver(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, new \stdClass());
+        Pey::fake();
+
+        [$exit, $output] = self::check();
+
+        self::assertSame(1, $exit);
+        self::assertMatchesRegularExpression('/Tenant resolver\W+FAILED/', $output);
+        self::assertStringContainsString('must resolve to an implementation of that interface', $output);
+    }
+
+    public function testItWarnsAboutTheDedupStoreForTenantsWithoutAGlobalSecret(): void
+    {
+        $this->application()->instance('env', 'local');
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+        config()->set('pey.idempotency.store', 'shared');
+        config()->set('cache.stores.shared', ['driver' => 'file', 'path' => sys_get_temp_dir() . '/pey-laravel-not-written']);
+        Pey::fake();
+
+        [$exit, $output] = self::check();
+
+        self::assertSame(0, $exit);
+        self::assertStringContainsString('uses the array cache driver', $output);
+    }
+
+    public function testItNeverPrintsATenantsSecrets(): void
+    {
+        $this->application()->instance(TenantCredentialsResolver::class, ArrayTenantResolver::withTenants('worker-a'));
+        Pey::fake();
+
+        $output = self::check()[1];
+
+        foreach ([TestSecrets::tenantApiKey('worker-a'), TestSecrets::tenantWebhookSecret('worker-a'), TestSecrets::previousTenantWebhookSecret('worker-a'), 'worker-a'] as $forbidden) {
+            self::assertStringNotContainsString($forbidden, $output);
+        }
     }
 
     /**

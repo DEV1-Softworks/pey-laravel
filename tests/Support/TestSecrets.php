@@ -41,6 +41,25 @@ final class TestSecrets
         return self::fakeWebhookSecret('pey-laravel unknown test webhook secret, not real');
     }
 
+    /**
+     * A fake API key for one tenant, built at runtime so the repository holds
+     * no key-shaped literal.
+     */
+    public static function tenantApiKey(string $tenant): string
+    {
+        return \sprintf('pey_test_%s_not_a_real_value', $tenant);
+    }
+
+    public static function tenantWebhookSecret(string $tenant): string
+    {
+        return self::fakeWebhookSecret(\sprintf('pey-laravel %s test webhook secret, not real', $tenant));
+    }
+
+    public static function previousTenantWebhookSecret(string $tenant): string
+    {
+        return self::fakeWebhookSecret(\sprintf('pey-laravel %s previous test webhook secret, not real', $tenant));
+    }
+
     private static function fakeWebhookSecret(string $readable): string
     {
         return 'whsec_' . base64_encode($readable);

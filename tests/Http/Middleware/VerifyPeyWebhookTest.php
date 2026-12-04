@@ -7,6 +7,7 @@ namespace Dev1\Pey\Laravel\Tests\Http\Middleware;
 use Dev1\Pey\Exception\ConfigurationException;
 use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Tests\Support\InputTrapRequest;
@@ -29,6 +30,7 @@ use Symfony\Component\HttpFoundation\Response;
 #[UsesClass(CoreFactory::class)]
 #[UsesClass(PeyServiceProvider::class)]
 #[UsesClass(LaravelClock::class)]
+#[UsesClass(WebhookVerification::class)]
 final class VerifyPeyWebhookTest extends TestCase
 {
     use PostsPeyWebhooks;

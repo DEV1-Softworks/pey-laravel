@@ -9,6 +9,7 @@ use Dev1\Pey\Exception\ConfigurationException;
 use Dev1\Pey\Http\RetryPolicy;
 use Dev1\Pey\Idempotency\IdempotentRequests;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
+use Dev1\Pey\Laravel\Tenancy\FakeTenantClients;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\Security\Secret;
 use Dev1\Pey\Testing\FakePeyClient;
@@ -65,14 +66,19 @@ final class CoreFactory
         $apiKey = self::optionalSecret($config, 'pey.api_key')
             ?? throw ConfigurationException::because('The Pey API key is not configured. Set PEY_API_KEY in your environment (config key pey.api_key).');
 
-        return new Config(
-            apiKey: $apiKey,
-            baseUrl: self::optionalString($config, 'pey.base_url') ?? Config::DEFAULT_BASE_URL,
-            connectTimeout: self::seconds($config, 'pey.connect_timeout', Config::DEFAULT_CONNECT_TIMEOUT),
-            timeout: self::seconds($config, 'pey.timeout', Config::DEFAULT_TIMEOUT),
-            allowedClabes: self::allowedClabes($config),
-            retryPolicy: new RetryPolicy(self::integer($config, 'pey.retry.max_retries', RetryPolicy::DEFAULT_MAX_RETRIES)),
-        );
+        return self::configWith($config, $apiKey);
+    }
+
+    /**
+     * The SDK Config of one tenant: the tenant's API key, with the global base
+     * URL, timeouts, retry policy and CLABE allowlist. It never reads
+     * `pey.api_key`, so an application with tenants only needs no global key.
+     *
+     * @throws ConfigurationException when a global setting or the tenant's key is invalid
+     */
+    public static function tenantConfig(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] Secret $apiKey): Config
+    {
+        return self::configWith($config, $apiKey);
     }
 
     /**
@@ -85,6 +91,24 @@ final class CoreFactory
             throw ConfigurationException::because('No Pey webhook secret is configured. Set PEY_WEBHOOK_SECRET in your environment (config key pey.webhooks.secrets).');
         }
 
+        return new WebhookVerifier(
+            $secrets,
+            self::integer($config, 'pey.webhooks.tolerance', WebhookVerifier::DEFAULT_TOLERANCE_SECONDS),
+            $clock,
+        );
+    }
+
+    /**
+     * The verifier of one tenant's webhooks: the tenant's secrets (current
+     * first, then the previous one during a rotation), with the global
+     * tolerance and the given clock.
+     *
+     * @param non-empty-list<Secret> $secrets
+     *
+     * @throws ConfigurationException when the tolerance or a secret is invalid
+     */
+    public static function tenantWebhookVerifier(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] array $secrets, ClockInterface $clock): WebhookVerifier
+    {
         return new WebhookVerifier(
             $secrets,
             self::integer($config, 'pey.webhooks.tolerance', WebhookVerifier::DEFAULT_TOLERANCE_SECONDS),
@@ -177,17 +201,18 @@ final class CoreFactory
     /**
      * Why the webhook dedup store cannot recognize a repeated delivery, or
      * null. The provider logs it at boot, so it reads config only: it never
-     * builds the store and never throws. Without a webhook secret, webhooks
-     * are not in use and there is nothing to report.
+     * builds the store and never throws. Webhooks are in use when a webhook
+     * secret is configured, or when tenants are (a TenantCredentialsResolver
+     * is bound); otherwise there is nothing to report.
      *
      * - `array` keeps ids in one process's memory. It is fine in tests only.
      * - `file` is local to one server, which production rarely is.
      * - `null` stores nothing: every webhook would be ignored as a duplicate.
      */
-    public static function dedupStoreWarning(#[\SensitiveParameter] Repository $config, bool $production, bool $testing): ?string
+    public static function dedupStoreWarning(#[\SensitiveParameter] Repository $config, bool $production, bool $testing, bool $tenantsInUse = false): ?string
     {
         try {
-            if (self::webhookSecrets($config) === []) {
+            if (!$tenantsInUse && self::webhookSecrets($config) === []) {
                 return null;
             }
 
@@ -224,6 +249,18 @@ final class CoreFactory
     }
 
     /**
+     * The tenants' fakes, with the same allowlist and clock as fakeClient().
+     *
+     * @param list<string>|null $allowedClabes null for the configured `pey.allowed_clabes`
+     *
+     * @throws ConfigurationException when the setting has the wrong type
+     */
+    public static function tenantFakes(#[\SensitiveParameter] Repository $config, ClockInterface $clock, ?array $allowedClabes = null): FakeTenantClients
+    {
+        return new FakeTenantClients($allowedClabes ?? self::allowedClabes($config), $clock);
+    }
+
+    /**
      * The webhook secret new webhooks are signed with (the first configured
      * one), or null when none is configured.
      *
@@ -246,11 +283,12 @@ final class CoreFactory
 
     /**
      * What `php artisan about` shows. It never throws and never shows a
-     * secret or a CLABE: only whether the key is set, and counts.
+     * secret or a CLABE: only whether the key is set, counts, and whether a
+     * tenant resolver is bound (never a tenant).
      *
-     * @return array<string, string>
+     * @return array{'SDK version': string, 'Base URL': string, 'API key': string, 'Allowlisted CLABEs': string, 'Webhook secrets': string, 'Tenant resolver': string}
      */
-    public static function about(#[\SensitiveParameter] Repository $config): array
+    public static function about(#[\SensitiveParameter] Repository $config, bool $tenantResolverBound = false): array
     {
         return [
             'SDK version' => Version::VERSION,
@@ -258,7 +296,23 @@ final class CoreFactory
             'API key' => self::describe(static fn(): string => self::optionalSecret($config, 'pey.api_key') === null ? 'missing' : 'configured'),
             'Allowlisted CLABEs' => self::describe(static fn(): string => (string) \count(array_unique(self::allowedClabes($config)))),
             'Webhook secrets' => self::describe(static fn(): string => (string) \count(self::webhookSecrets($config))),
+            'Tenant resolver' => $tenantResolverBound ? 'bound' : 'not bound',
         ];
+    }
+
+    /**
+     * @throws ConfigurationException
+     */
+    private static function configWith(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] Secret $apiKey): Config
+    {
+        return new Config(
+            apiKey: $apiKey,
+            baseUrl: self::optionalString($config, 'pey.base_url') ?? Config::DEFAULT_BASE_URL,
+            connectTimeout: self::seconds($config, 'pey.connect_timeout', Config::DEFAULT_CONNECT_TIMEOUT),
+            timeout: self::seconds($config, 'pey.timeout', Config::DEFAULT_TIMEOUT),
+            allowedClabes: self::allowedClabes($config),
+            retryPolicy: new RetryPolicy(self::integer($config, 'pey.retry.max_retries', RetryPolicy::DEFAULT_MAX_RETRIES)),
+        );
     }
 
     /**

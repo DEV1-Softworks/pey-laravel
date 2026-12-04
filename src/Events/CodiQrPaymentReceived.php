@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dev1\Pey\Laravel\Events;
 
+use Dev1\Pey\Laravel\Events\Concerns\RestoresMissingTenant;
 use Dev1\Pey\Webhooks\Event\CodiQrPaymentReceived as CoreEvent;
 use Dev1\Pey\Webhooks\VerifiedWebhook;
 
@@ -21,8 +22,16 @@ use Dev1\Pey\Webhooks\VerifiedWebhook;
  */
 final readonly class CodiQrPaymentReceived
 {
+    use RestoresMissingTenant;
+
     public function __construct(
         public CoreEvent $event,
         public VerifiedWebhook $webhook,
+        /**
+         * The tenant the webhook was sent to, on `Route::peyTenantWebhooks()`,
+         * or null on `Route::peyWebhooks()`. Confirm a payment with that
+         * tenant's client: `Pey::forTenant($tenant)`.
+         */
+        public ?string $tenant = null,
     ) {}
 }

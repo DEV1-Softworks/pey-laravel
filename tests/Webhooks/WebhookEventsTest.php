@@ -57,6 +57,20 @@ final class WebhookEventsTest extends TestCase
         self::assertSame($webhook, $typed->webhook);
     }
 
+    #[DataProvider('provideWebhooks')]
+    public function testEveryEventCarriesTheTenant(string $body): void
+    {
+        [$webhook] = VerifiedWebhooks::verify($body);
+
+        foreach (WebhookEvents::for($webhook, 'worker-a') as $event) {
+            self::assertSame('worker-a', $event->tenant);
+        }
+
+        foreach (WebhookEvents::for($webhook) as $event) {
+            self::assertNull($event->tenant);
+        }
+    }
+
     public function testAnSdkEventThisPackageDoesNotKnowGetsTheGenericEventOnly(): void
     {
         $webhook = new VerifiedWebhook('msg_newer_sdk', new \DateTimeImmutable(), new class implements WebhookEvent {
@@ -67,6 +81,7 @@ final class WebhookEventsTest extends TestCase
         });
 
         self::assertEquals([new PeyWebhookReceived($webhook)], WebhookEvents::for($webhook));
+        self::assertEquals([new PeyWebhookReceived($webhook, 'worker-a')], WebhookEvents::for($webhook, 'worker-a'));
     }
 
     /**

@@ -15,7 +15,7 @@ User docs go in `docs/` (Markdown with front matter, for labs.dev1.mx). Machine-
 ## Commands
 
 - `composer test`: PHPUnit 11 on Testbench
-- `composer test:coverage`: thresholds are 90% on `src/` and 100% on `Http/Middleware/`, `Webhooks/` and `Idempotency/`
+- `composer test:coverage`: thresholds are 90% on `src/` and 100% on `Http/Middleware/`, `Webhooks/`, `Idempotency/` and `Tenancy/`
 - `composer analyse`: PHPStan max, strict rules and Larastan. Never add a baseline or `ignoreErrors`.
 - `composer cs` checks PER-CS; `composer cs:fix` applies it
 - Laravel 12 locally: `composer update --with "laravel/framework:^12.0" --with "orchestra/testbench:^10.0"`. Run `composer update` afterwards to go back.
