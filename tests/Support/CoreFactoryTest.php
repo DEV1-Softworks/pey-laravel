@@ -549,6 +549,14 @@ final class CoreFactoryTest extends TestCase
         self::assertNull(CoreFactory::dedupStoreWarning(self::repository(), true, false));
     }
 
+    public function testTenantsPutWebhooksInUseWithoutAGlobalSecret(): void
+    {
+        $repository = self::repository([], ['default' => 'local', 'stores' => ['local' => ['driver' => 'file']]]);
+
+        self::assertNull(CoreFactory::dedupStoreWarning($repository, true, false));
+        self::assertStringStartsWith('The Pey webhook dedup store uses the file cache driver', (string) CoreFactory::dedupStoreWarning($repository, true, false, tenantsInUse: true));
+    }
+
     public function testTheWarningIsAboutTheConfiguredDedupStore(): void
     {
         $repository = self::repository(
@@ -715,7 +723,13 @@ final class CoreFactoryTest extends TestCase
             'API key' => 'missing',
             'Allowlisted CLABEs' => '0',
             'Webhook secrets' => '0',
+            'Tenant resolver' => 'not bound',
         ], CoreFactory::about(self::repository()));
+    }
+
+    public function testAboutReportsABoundTenantResolver(): void
+    {
+        self::assertSame('bound', CoreFactory::about(self::repository(), tenantResolverBound: true)['Tenant resolver']);
     }
 
     public function testAboutReportsConfiguredSettingsWithoutShowingThem(): void
@@ -726,9 +740,9 @@ final class CoreFactoryTest extends TestCase
             'webhooks' => ['secrets' => [TestSecrets::webhookSecret(), TestSecrets::previousWebhookSecret()]],
         ]));
 
-        self::assertSame('configured', $about['API key'] ?? null);
-        self::assertSame('2', $about['Allowlisted CLABEs'] ?? null);
-        self::assertSame('2', $about['Webhook secrets'] ?? null);
+        self::assertSame('configured', $about['API key']);
+        self::assertSame('2', $about['Allowlisted CLABEs']);
+        self::assertSame('2', $about['Webhook secrets']);
 
         $shown = implode("\n", $about);
         foreach ([TestSecrets::API_KEY, TestSecrets::webhookSecret(), TestSecrets::previousWebhookSecret(), TestSecrets::CLABE, TestSecrets::OTHER_CLABE] as $hidden) {
@@ -740,7 +754,7 @@ final class CoreFactoryTest extends TestCase
     {
         $about = CoreFactory::about(self::repository(['base_url' => 'https://user:hunter2@Pey.Example.test:8443/v1/?token=abc#top']));
 
-        self::assertSame('https://pey.example.test:8443/v1', $about['Base URL'] ?? null);
+        self::assertSame('https://pey.example.test:8443/v1', $about['Base URL']);
     }
 
     /**

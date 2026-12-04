@@ -86,7 +86,15 @@ final class PeyServiceProviderTest extends TestCase
             'api_key' => 'missing',
             'allowlisted_clabes' => '0',
             'webhook_secrets' => '0',
+            'tenant_resolver' => 'not bound',
         ], $this->aboutSection());
+    }
+
+    public function testAboutShowsWhetherATenantResolverIsBoundWithoutResolvingIt(): void
+    {
+        $this->application()->bind(TenantCredentialsResolver::class, static fn(): never => throw new \LogicException('Resolved by about.'));
+
+        self::assertSame('bound', $this->aboutSection()['tenant_resolver'] ?? null);
     }
 
     public function testAboutNeverShowsTheConfiguredSecrets(): void
@@ -352,6 +360,32 @@ final class PeyServiceProviderTest extends TestCase
         self::assertSame('warning', $logger->records[0]['level']);
         self::assertStringContainsString('uses the array cache driver', $logger->records[0]['message']);
         self::assertStringNotContainsString(TestSecrets::webhookSecret(), $logger->dump());
+    }
+
+    public function testItWarnsAtBootForTenantsWithoutAGlobalWebhookSecret(): void
+    {
+        $app = $this->application();
+        $app->instance('env', 'local');
+        $app->bind(TenantCredentialsResolver::class, static fn(): never => throw new \LogicException('Resolved at boot.'));
+        $logger = new RecordingLogger();
+        $app->instance(PeyServiceProvider::LOGGER, $logger);
+
+        (new PeyServiceProvider($app))->boot();
+
+        self::assertCount(1, $logger->records);
+        self::assertStringContainsString('uses the array cache driver', $logger->records[0]['message']);
+    }
+
+    public function testItDoesNotWarnWhenNoWebhookCanArrive(): void
+    {
+        $app = $this->application();
+        $app->instance('env', 'local');
+        $logger = new RecordingLogger();
+        $app->instance(PeyServiceProvider::LOGGER, $logger);
+
+        (new PeyServiceProvider($app))->boot();
+
+        self::assertSame([], $logger->records);
     }
 
     public function testItDoesNotWarnInTests(): void

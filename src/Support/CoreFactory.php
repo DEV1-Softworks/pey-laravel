@@ -201,17 +201,18 @@ final class CoreFactory
     /**
      * Why the webhook dedup store cannot recognize a repeated delivery, or
      * null. The provider logs it at boot, so it reads config only: it never
-     * builds the store and never throws. Without a webhook secret, webhooks
-     * are not in use and there is nothing to report.
+     * builds the store and never throws. Webhooks are in use when a webhook
+     * secret is configured, or when tenants are (a TenantCredentialsResolver
+     * is bound); otherwise there is nothing to report.
      *
      * - `array` keeps ids in one process's memory. It is fine in tests only.
      * - `file` is local to one server, which production rarely is.
      * - `null` stores nothing: every webhook would be ignored as a duplicate.
      */
-    public static function dedupStoreWarning(#[\SensitiveParameter] Repository $config, bool $production, bool $testing): ?string
+    public static function dedupStoreWarning(#[\SensitiveParameter] Repository $config, bool $production, bool $testing, bool $tenantsInUse = false): ?string
     {
         try {
-            if (self::webhookSecrets($config) === []) {
+            if (!$tenantsInUse && self::webhookSecrets($config) === []) {
                 return null;
             }
 
@@ -282,11 +283,12 @@ final class CoreFactory
 
     /**
      * What `php artisan about` shows. It never throws and never shows a
-     * secret or a CLABE: only whether the key is set, and counts.
+     * secret or a CLABE: only whether the key is set, counts, and whether a
+     * tenant resolver is bound (never a tenant).
      *
-     * @return array<string, string>
+     * @return array{'SDK version': string, 'Base URL': string, 'API key': string, 'Allowlisted CLABEs': string, 'Webhook secrets': string, 'Tenant resolver': string}
      */
-    public static function about(#[\SensitiveParameter] Repository $config): array
+    public static function about(#[\SensitiveParameter] Repository $config, bool $tenantResolverBound = false): array
     {
         return [
             'SDK version' => Version::VERSION,
@@ -294,6 +296,7 @@ final class CoreFactory
             'API key' => self::describe(static fn(): string => self::optionalSecret($config, 'pey.api_key') === null ? 'missing' : 'configured'),
             'Allowlisted CLABEs' => self::describe(static fn(): string => (string) \count(array_unique(self::allowedClabes($config)))),
             'Webhook secrets' => self::describe(static fn(): string => (string) \count(self::webhookSecrets($config))),
+            'Tenant resolver' => $tenantResolverBound ? 'bound' : 'not bound',
         ];
     }
 

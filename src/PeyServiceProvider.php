@@ -17,6 +17,7 @@ use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\PeyClient;
 use Dev1\Pey\PeyClientInterface;
@@ -165,7 +166,10 @@ final class PeyServiceProvider extends ServiceProvider
 
         // AboutCommand ships with laravel/framework, not with illuminate/*.
         if (class_exists(AboutCommand::class)) {
-            AboutCommand::add('Pey', fn(): array => CoreFactory::about($this->app->make(Repository::class)));
+            AboutCommand::add('Pey', fn(): array => CoreFactory::about(
+                $this->app->make(Repository::class),
+                $this->app->bound(TenantCredentialsResolver::class),
+            ));
         }
 
         // The webhook is authenticated by its signature, so CSRF does not apply.
@@ -194,7 +198,9 @@ final class PeyServiceProvider extends ServiceProvider
 
     /**
      * Logs, at every boot, a dedup store that cannot recognize a repeated
-     * webhook. It reads config only and never throws.
+     * webhook. It reads config only and never throws. A bound
+     * TenantCredentialsResolver means tenant webhooks may be in use, even
+     * without a global webhook secret; it is checked, never resolved.
      */
     private function warnAboutTheDedupStore(): void
     {
@@ -202,6 +208,7 @@ final class PeyServiceProvider extends ServiceProvider
             $this->app->make(Repository::class),
             $this->app->environment('production') === true,
             $this->app->runningUnitTests(),
+            $this->app->bound(TenantCredentialsResolver::class),
         );
 
         if ($warning === null) {
