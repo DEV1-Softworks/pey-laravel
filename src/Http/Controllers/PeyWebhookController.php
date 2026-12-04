@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dev1\Pey\Laravel\Http\Controllers;
 
+use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyTenantWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
 use Dev1\Pey\Laravel\Webhooks\WebhookEvents;
@@ -12,8 +13,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * Receives a webhook that VerifyPeyWebhook verified, and dispatches its
- * events once per webhook id.
+ * Receives a webhook that VerifyPeyWebhook or VerifyPeyTenantWebhook verified,
+ * and dispatches its events once per webhook id (per tenant and webhook id on
+ * a tenant route). The events carry the tenant, or null.
  *
  * - A new id dispatches PeyWebhookReceived and then the typed event, and is
  *   answered `200 {"status":"received"}`.
@@ -34,21 +36,32 @@ final class PeyWebhookController
     public function __invoke(Request $request): JsonResponse
     {
         $webhook = VerifyPeyWebhook::verifiedWebhook($request);
+        $tenant = self::tenant($request);
 
-        if (!$this->deduplicator->claim($webhook->id)) {
+        if (!$this->deduplicator->claim($webhook->id, $tenant)) {
             return new JsonResponse(['status' => 'duplicate']);
         }
 
         try {
-            foreach (WebhookEvents::for($webhook) as $event) {
+            foreach (WebhookEvents::for($webhook, $tenant) as $event) {
                 $this->events->dispatch($event);
             }
         } catch (\Throwable $e) {
-            $this->deduplicator->release($webhook->id);
+            $this->deduplicator->release($webhook->id, $tenant);
 
             throw $e;
         }
 
         return new JsonResponse(['status' => 'received']);
+    }
+
+    /**
+     * The tenant VerifyPeyTenantWebhook verified, or null behind VerifyPeyWebhook.
+     */
+    private static function tenant(Request $request): ?string
+    {
+        $tenant = $request->attributes->get(VerifyPeyTenantWebhook::ATTRIBUTE);
+
+        return \is_string($tenant) ? $tenant : null;
     }
 }

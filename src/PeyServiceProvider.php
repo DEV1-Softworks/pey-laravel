@@ -12,6 +12,7 @@ use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Console\CheckCommand;
 use Dev1\Pey\Laravel\Console\SignWebhookCommand;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
+use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyTenantWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\Support\CoreFactory;
@@ -59,6 +60,17 @@ final class PeyServiceProvider extends ServiceProvider
      * Where `Route::peyWebhooks()` listens when no URI is given.
      */
     public const WEBHOOK_URI = '/webhooks/pey';
+
+    /**
+     * Name of the route that `Route::peyTenantWebhooks()` registers.
+     */
+    public const TENANT_WEBHOOK_ROUTE = 'pey.tenant-webhooks';
+
+    /**
+     * Where `Route::peyTenantWebhooks()` listens when no URI is given. A URI
+     * of your own must contain `{tenant}`.
+     */
+    public const TENANT_WEBHOOK_URI = '/webhooks/pey/{tenant}';
 
     /**
      * The base CSRF middleware of Laravel 12 and of Laravel 13. Excluding a
@@ -165,6 +177,16 @@ final class PeyServiceProvider extends ServiceProvider
                 ->middleware(VerifyPeyWebhook::class)
                 ->withoutMiddleware($csrf)
                 ->name(PeyServiceProvider::WEBHOOK_ROUTE);
+        });
+
+        // One URL per tenant, verified with that tenant's secrets. Nothing is
+        // checked here: routes load at boot, and a missing resolver or
+        // {tenant} parameter is reported when a webhook arrives.
+        Router::macro('peyTenantWebhooks', function (string $uri = PeyServiceProvider::TENANT_WEBHOOK_URI) use ($csrf): Route {
+            return $this->post($uri, PeyWebhookController::class)
+                ->middleware(VerifyPeyTenantWebhook::class)
+                ->withoutMiddleware($csrf)
+                ->name(PeyServiceProvider::TENANT_WEBHOOK_ROUTE);
         });
 
         $this->warnAboutTheDedupStore();

@@ -99,6 +99,24 @@ final class CoreFactory
     }
 
     /**
+     * The verifier of one tenant's webhooks: the tenant's secrets (current
+     * first, then the previous one during a rotation), with the global
+     * tolerance and the given clock.
+     *
+     * @param non-empty-list<Secret> $secrets
+     *
+     * @throws ConfigurationException when the tolerance or a secret is invalid
+     */
+    public static function tenantWebhookVerifier(#[\SensitiveParameter] Repository $config, #[\SensitiveParameter] array $secrets, ClockInterface $clock): WebhookVerifier
+    {
+        return new WebhookVerifier(
+            $secrets,
+            self::integer($config, 'pey.webhooks.tolerance', WebhookVerifier::DEFAULT_TOLERANCE_SECONDS),
+            $clock,
+        );
+    }
+
+    /**
      * The store that remembers webhook ids: `pey.webhooks.dedup_store`, or
      * the default cache store.
      *

@@ -10,12 +10,14 @@ use Dev1\Pey\Idempotency\IdempotencyStore;
 use Dev1\Pey\Idempotency\IdempotentRequests;
 use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
+use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyTenantWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
 use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Tenancy\PeyTenants;
+use Dev1\Pey\Laravel\Tenancy\TenantCredentialsResolver;
 use Dev1\Pey\Laravel\Tests\Support\RecordingLogger;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
 use Dev1\Pey\Laravel\Webhooks\WebhookDeduplicator;
@@ -271,6 +273,58 @@ final class PeyServiceProviderTest extends TestCase
         self::assertNotSame([], $csrf($plain), 'The web group must verify CSRF tokens on other routes.');
         self::assertSame([], $csrf($webhook));
         self::assertContains(VerifyPeyWebhook::class, $router->gatherRouteMiddleware($webhook));
+    }
+
+    public function testTheTenantWebhookMacroRegistersAVerifiedPostRoute(): void
+    {
+        $route = Route::peyTenantWebhooks();
+
+        self::assertSame(['POST'], $route->methods());
+        self::assertSame('webhooks/pey/{tenant}', $route->uri());
+        self::assertSame(PeyServiceProvider::TENANT_WEBHOOK_ROUTE, $route->getName());
+        self::assertSame(PeyWebhookController::class, $route->getControllerClass());
+        self::assertSame([VerifyPeyTenantWebhook::class], $route->middleware());
+    }
+
+    public function testTheTenantWebhookRouteTakesAnyUri(): void
+    {
+        self::assertSame('hooks/workers/{tenant}/pey', Route::peyTenantWebhooks('/hooks/workers/{tenant}/pey')->uri());
+    }
+
+    /**
+     * The same proof as for the global route, on the route's resolved middleware.
+     */
+    public function testTheTenantWebhookRouteSkipsCsrfVerificationInTheWebGroup(): void
+    {
+        $app = $this->application();
+        $app->make(HttpKernel::class);
+
+        $webhook = $plain = null;
+        Route::middleware('web')->group(static function () use (&$webhook, &$plain): void {
+            $webhook = Route::peyTenantWebhooks();
+            $plain = Route::post('/pey-laravel-test/plain/{tenant}', static fn(): string => 'ok');
+        });
+        self::assertInstanceOf(\Illuminate\Routing\Route::class, $webhook);
+        self::assertInstanceOf(\Illuminate\Routing\Route::class, $plain);
+
+        $router = $app->make(Router::class);
+        $csrf = static fn(\Illuminate\Routing\Route $route): array => array_values(array_filter(
+            $router->gatherRouteMiddleware($route),
+            static fn(mixed $name): bool => \is_string($name) && preg_match('/Csrf|RequestForgery/', $name) === 1,
+        ));
+
+        self::assertNotSame([], $csrf($plain), 'The web group must verify CSRF tokens on other routes.');
+        self::assertSame([], $csrf($webhook));
+        self::assertContains(VerifyPeyTenantWebhook::class, $router->gatherRouteMiddleware($webhook));
+    }
+
+    public function testTheTenantWebhookRouteIsListedWithoutAResolver(): void
+    {
+        Route::peyTenantWebhooks();
+
+        self::assertFalse($this->application()->bound(TenantCredentialsResolver::class));
+        self::assertSame(0, Artisan::call('route:list', ['--name' => PeyServiceProvider::TENANT_WEBHOOK_ROUTE]));
+        self::assertStringContainsString('webhooks/pey/{tenant}', Artisan::output());
     }
 
     public function testTenantsAreBuiltForEachUse(): void

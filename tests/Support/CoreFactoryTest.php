@@ -324,6 +324,35 @@ final class CoreFactoryTest extends TestCase
         CoreFactory::tenantConfig(self::repository(['timeout' => 'soon']), new Secret(TestSecrets::tenantApiKey('worker-a')));
     }
 
+    public function testATenantVerifierUsesTheTenantsSecretsAndTheGlobalTolerance(): void
+    {
+        $this->freezeTime();
+        $verifier = CoreFactory::tenantWebhookVerifier(
+            self::repository(['webhooks' => ['secrets' => [TestSecrets::webhookSecret()], 'tolerance' => '60']]),
+            [new Secret(TestSecrets::tenantWebhookSecret('worker-a')), new Secret(TestSecrets::previousTenantWebhookSecret('worker-a'))],
+            new LaravelClock(),
+        );
+        $previous = WebhookSigner::sign(TestSecrets::previousTenantWebhookSecret('worker-a'), self::WEBHOOK_BODY, 'msg_tenant', Date::now()->getTimestamp());
+        $global = WebhookSigner::sign(TestSecrets::webhookSecret(), self::WEBHOOK_BODY, 'msg_global', Date::now()->getTimestamp());
+
+        self::assertSame('msg_tenant', $verifier->verify($previous->body, $previous->headers)->id);
+
+        try {
+            $verifier->verify($global->body, $global->headers);
+            self::fail('The global secret must not verify a tenant webhook.');
+        } catch (WebhookVerificationException $e) {
+            self::assertSame(VerificationFailure::InvalidSignature, $e->failure());
+        }
+
+        $this->travel(61)->seconds();
+        try {
+            $verifier->verify($previous->body, $previous->headers);
+            self::fail('Expected a WebhookVerificationException.');
+        } catch (WebhookVerificationException $e) {
+            self::assertSame(VerificationFailure::TimestampTooOld, $e->failure());
+        }
+    }
+
     public function testTenantFakesUseTheConfiguredOrTheGivenAllowlist(): void
     {
         $configured = CoreFactory::tenantFakes(self::repository(['allowed_clabes' => TestSecrets::CLABE]), new LaravelClock());
