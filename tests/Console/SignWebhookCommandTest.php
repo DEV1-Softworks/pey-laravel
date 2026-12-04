@@ -14,6 +14,7 @@ use Dev1\Pey\Laravel\Events\PaymentLinkStatusUpdated;
 use Dev1\Pey\Laravel\Events\PeyWebhookReceived;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Tests\Support\TestSecrets;
@@ -45,6 +46,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(CodiPushNotificationPaymentReceived::class)]
 #[UsesClass(PaymentLinkStatusUpdated::class)]
 #[UsesClass(BankAccountUpdated::class)]
+#[UsesClass(WebhookVerification::class)]
 final class SignWebhookCommandTest extends TestCase
 {
     protected function setUp(): void

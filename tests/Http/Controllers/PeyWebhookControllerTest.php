@@ -13,6 +13,7 @@ use Dev1\Pey\Laravel\Events\PeyWebhookReceived;
 use Dev1\Pey\Laravel\Events\UnknownPeyEvent;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Tests\Support\PostsPeyWebhooks;
@@ -44,6 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
 #[UsesClass(PaymentLinkStatusUpdated::class)]
 #[UsesClass(BankAccountUpdated::class)]
 #[UsesClass(UnknownPeyEvent::class)]
+#[UsesClass(WebhookVerification::class)]
 final class PeyWebhookControllerTest extends TestCase
 {
     use PostsPeyWebhooks;

@@ -15,6 +15,7 @@ use Dev1\Pey\Laravel\Events\UnknownPeyEvent;
 use Dev1\Pey\Laravel\Facades\Pey;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Testing\InteractsWithPey;
@@ -45,6 +46,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(CodiQrPaymentReceived::class)]
 #[UsesClass(BankAccountUpdated::class)]
 #[UsesClass(UnknownPeyEvent::class)]
+#[UsesClass(WebhookVerification::class)]
 final class InteractsWithPeyTest extends TestCase
 {
     use InteractsWithPey;

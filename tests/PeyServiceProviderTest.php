@@ -11,6 +11,7 @@ use Dev1\Pey\Idempotency\IdempotentRequests;
 use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\Idempotency\CacheIdempotencyStore;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
@@ -42,6 +43,7 @@ use Symfony\Component\HttpFoundation\Response;
 #[UsesClass(LaravelClock::class)]
 #[UsesClass(VerifyPeyWebhook::class)]
 #[UsesClass(WebhookDeduplicator::class)]
+#[UsesClass(WebhookVerification::class)]
 final class PeyServiceProviderTest extends TestCase
 {
     public function testItIsRegisteredWhenTheApplicationBoots(): void

@@ -11,6 +11,7 @@ use Dev1\Pey\Laravel\Events\PeyWebhookReceived;
 use Dev1\Pey\Laravel\Facades\Pey;
 use Dev1\Pey\Laravel\Http\Controllers\PeyWebhookController;
 use Dev1\Pey\Laravel\Http\Middleware\VerifyPeyWebhook;
+use Dev1\Pey\Laravel\Http\Middleware\WebhookVerification;
 use Dev1\Pey\Laravel\PeyServiceProvider;
 use Dev1\Pey\Laravel\Support\CoreFactory;
 use Dev1\Pey\Laravel\Testing\InteractsWithPey;
@@ -30,6 +31,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(PeyServiceProvider::class)]
 #[UsesClass(LaravelClock::class)]
 #[UsesClass(VerifyPeyWebhook::class)]
+#[UsesClass(WebhookVerification::class)]
 #[UsesClass(PeyWebhookController::class)]
 #[UsesClass(WebhookDeduplicator::class)]
 #[UsesClass(WebhookEvents::class)]

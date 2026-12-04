@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace Dev1\Pey\Laravel\Http\Middleware;
 
-use Dev1\Pey\Exception\UnexpectedResponseException;
-use Dev1\Pey\Exception\WebhookVerificationException;
 use Dev1\Pey\Webhooks\VerifiedWebhook;
 use Dev1\Pey\Webhooks\WebhookVerifier;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Response;
@@ -42,19 +39,9 @@ final class VerifyPeyWebhook
      */
     public function handle(Request $request, \Closure $next): Response
     {
-        try {
-            $webhook = $this->verifier->verify($request->getContent(), $request->headers->all());
-        } catch (WebhookVerificationException $e) {
-            $this->logger->warning('Pey webhook rejected: {reason}.', ['reason' => $e->failure()->value]);
-
-            return self::rejected();
-        } catch (UnexpectedResponseException $e) {
-            // The signature is valid, but the SDK cannot read the event. The
-            // message names the field, never its value. Pey retries it, so an
-            // SDK upgrade can still process it.
-            $this->logger->error('A verified Pey webhook could not be read: {error}', ['reason' => 'invalid_event', 'error' => $e->getMessage()]);
-
-            return self::rejected();
+        $webhook = WebhookVerification::verify($request, $this->verifier, $this->logger);
+        if (!$webhook instanceof VerifiedWebhook) {
+            return $webhook;
         }
 
         $request->attributes->set(self::ATTRIBUTE, $webhook);
@@ -63,9 +50,10 @@ final class VerifyPeyWebhook
     }
 
     /**
-     * The webhook this middleware verified, for a controller behind it.
+     * The webhook this middleware (or VerifyPeyTenantWebhook) verified, for a
+     * controller behind it.
      *
-     * @throws \LogicException when the request did not pass through this middleware
+     * @throws \LogicException when the request did not pass through either middleware
      */
     public static function verifiedWebhook(Request $request): VerifiedWebhook
     {
@@ -74,10 +62,5 @@ final class VerifyPeyWebhook
         return $webhook instanceof VerifiedWebhook
             ? $webhook
             : throw new \LogicException('This request has no verified Pey webhook. Put the route behind the VerifyPeyWebhook middleware.');
-    }
-
-    private static function rejected(): JsonResponse
-    {
-        return new JsonResponse(['error' => 'invalid_webhook'], Response::HTTP_BAD_REQUEST);
     }
 }
