@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-03
+
 ### Changed
 
 - Requires `dev1/pey-php-sdk` `^0.1.5` (was `^0.1.1`). Core 0.1.4 added the `uniqueIds` option that tenant fakes now use, and 0.1.5 fixed `serialize()` of fakes, which 0.1.4 broke.
@@ -72,6 +74,7 @@ First release.
 - Documentation for labs.dev1.mx in `docs/`: installation, configuration, webhooks, idempotency, testing and security. A README quick start goes from install to confirming a transaction. `DocumentationTest` checks that every PHP example parses and its imports exist, that every link and anchor resolves, and that the configuration page lists exactly the variables `config/pey.php` reads.
 - Tooling: PHPUnit 11 with Testbench, PHPStan at level max with strict rules and Larastan (no baseline), and PHP-CS-Fixer (PER-CS 3.0). CI runs Laravel 12 (PHP 8.2–8.5) and Laravel 13 (PHP 8.3–8.5) with a Redis service, coverage thresholds, `composer audit` and gitleaks.
 
-[Unreleased]: https://github.com/DEV1-Softworks/pey-laravel/compare/v0.1.1...develop
+[Unreleased]: https://github.com/DEV1-Softworks/pey-laravel/compare/v0.1.2...develop
+[0.1.2]: https://github.com/DEV1-Softworks/pey-laravel/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/DEV1-Softworks/pey-laravel/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DEV1-Softworks/pey-laravel/releases/tag/v0.1.0
