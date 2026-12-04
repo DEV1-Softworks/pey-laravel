@@ -6,6 +6,7 @@ namespace Dev1\Pey\Laravel\Tests\Testing;
 
 use Dev1\Pey\Dto\Request\CreateQrRequest;
 use Dev1\Pey\Exception\ConfigurationException;
+use Dev1\Pey\Exception\NotFoundException;
 use Dev1\Pey\Laravel\Clock\LaravelClock;
 use Dev1\Pey\Laravel\Events\CodiQrPaymentReceived;
 use Dev1\Pey\Laravel\Events\PeyWebhookReceived;
@@ -172,6 +173,37 @@ final class InteractsWithPeyTenantsTest extends TestCase
         self::assertSame([], Pey::tenantFake('worker-b')->recordedCalls());
         self::assertSame([], $fake->recordedCalls());
         self::assertTrue(Pey::forTenant('worker-a')->transactions()->get($payment->transaction->id)->isPaid());
+    }
+
+    public function testNeitherTenantNorTheGlobalFakeReadsAnotherOnesTransaction(): void
+    {
+        $global = $this->fakePey();
+        $globalQr = $global->codi()->createQr(new CreateQrRequest('150.00'));
+        $clients = [
+            'worker-a' => Pey::forTenant('worker-a'),
+            'worker-b' => Pey::forTenant('worker-b'),
+            'global' => $global,
+        ];
+        $transactions = [
+            'worker-a' => self::paidQr('worker-a')->transaction->id,
+            'worker-b' => self::paidQr('worker-b')->transaction->id,
+            'global' => $global->simulateQrPayment($globalQr->id)->transaction->id,
+        ];
+
+        foreach ($clients as $reader => $client) {
+            foreach ($transactions as $owner => $id) {
+                if ($reader === $owner) {
+                    self::assertTrue($client->transactions()->get($id)->isPaid());
+
+                    continue;
+                }
+                try {
+                    $client->transactions()->get($id);
+                    self::fail(\sprintf('%s read the transaction of %s.', $reader, $owner));
+                } catch (NotFoundException) {
+                }
+            }
+        }
     }
 
     /**

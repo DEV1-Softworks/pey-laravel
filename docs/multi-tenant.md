@@ -243,7 +243,7 @@ final class WorkerPaymentTest extends TestCase
 ```
 
 - **Your resolver runs as in production.** Seed the tenant with obviously fake credentials: a key such as `pey_test_not_a_real_value`, and a webhook secret built with `'whsec_' . base64_encode(random_bytes(32))`. `postPeyWebhook()` signs with the tenant's first secret, and throws a `LogicException` for an unknown tenant or one without a secret.
-- **Isolation:** one tenant's fake cannot read another tenant's transactions, just as Pey refuses another account's key. Each fake numbers its ids from the start, though, so two tenants' first QR codes can share an id. Don't tell tenants apart by a fake id.
+- **Isolation:** one tenant's fake cannot read another tenant's transactions, just as Pey refuses another account's key. Tenant fakes use random ids that no other fake generates, so an id from one tenant is never found through another tenant's client. Read ids from the results (`$qr->id`), never hard-code them. The global fake keeps ids numbered from 1.
 - **Order:** call `Pey::fake()` first. `Pey::tenantFake()` throws a `LogicException` before it, and every later `Pey::fake()` gives each tenant a new, empty fake.
 
 See [Testing](testing.md) for the rest of the helpers.
